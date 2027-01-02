@@ -18,13 +18,41 @@ echo "║     Claude Starter Kit Installation Verification         ║"
 echo "╚═══════════════════════════════════════════════════════════╝"
 echo ""
 
+# Loop mode must be on after Get Started.
+LOOP_INSTALLED=0
+if [ -f ".loops-with-receipts/manifest.json" ] || [ -f ".loops-with-receipts/LOOP-MODE.md" ] || [ -f ".loops-with-receipts/loop-mode.json" ] || [ -d ".claude" ]; then
+    LOOP_INSTALLED=1
+fi
+
+if [ "$LOOP_INSTALLED" -eq 0 ]; then
+    echo -e "${RED}x${NC} Loops with Receipts is not installed"
+    echo -e "${YELLOW}  Run get-started.sh first${NC}"
+    exit 1
+fi
+
+if [ -f ".loops-with-receipts/loop-mode.json" ] && python3 -c 'import json,sys; d=json.load(open(".loops-with-receipts/loop-mode.json")); sys.exit(0 if d.get("loop_mode")=="on" else 1)'; then
+    echo -e "${GREEN}ok${NC} Loop mode is on"
+else
+    echo -e "${RED}x${NC} Installed but loop mode is off"
+    echo -e "${YELLOW}  Run get-started.sh and approve the plan${NC}"
+    exit 1
+fi
+
+if [ ! -d "receipts" ]; then
+    echo -e "${RED}x${NC} receipts/ is missing"
+    exit 1
+fi
+if ! ls receipts/*.jsonl >/dev/null 2>&1; then
+    echo -e "${RED}x${NC} No receipt file in receipts/"
+    exit 1
+fi
+echo -e "${GREEN}ok${NC} receipts/ has a receipt"
+
 # Check if .claude directory exists
 if [ -d ".claude" ]; then
-    echo -e "${GREEN}✓${NC} .claude directory found"
+    echo -e "${GREEN}ok${NC} .claude directory found"
 else
-    echo -e "${RED}✗${NC} .claude directory not found"
-    echo -e "${YELLOW}  Run the install script first${NC}"
-    exit 1
+    echo -e "${YELLOW}!${NC} .claude directory not found (optional for loop mode)"
 fi
 
 # Count agents

@@ -79,3 +79,7 @@ _Any other context that helps Claude help you:_
 ---
 
 **Delete the placeholder text** and add your own project details.
+
+## Loop mode
+
+Loop mode is on only after Get Started writes `.loops-with-receipts/loop-mode.json` with `"loop_mode": "on"`. If that flag is missing, run `get-started.sh` or say "integrate". Follow `.loops-with-receipts/LOOP-MODE.md` while loop mode is on. To leave, say "revert loops with receipts".

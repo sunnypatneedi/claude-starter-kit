@@ -1,142 +1,57 @@
 # Getting Started
 
-A step-by-step guide for first-time users.
+Get Started installs Loops with Receipts in your project and turns loop mode on.
 
-## What is this?
+Loop mode is on only when `.loops-with-receipts/loop-mode.json` exists and says `"loop_mode": "on"`. Copying files without that flag does not finish Get Started.
 
-The Claude Starter Kit gives you **30+ pre-built helpers** that make Claude more useful. Instead of explaining what you need every time, these helpers already know how to:
+## 1. Get the kit
 
-- Coach you on productivity and writing
-- Help with business tasks like pitching and hiring
-- Review and improve your code
+Download this repository to a folder outside your project, for example `/tmp/loops-with-receipts`.
 
-## Prerequisites
+## 2. Run Get Started in your project
 
-You can use this starter kit with:
+From your project folder:
 
-- **Claude Code** (CLI) - Terminal workflows, automation, hooks
-- **Claude Cowork** (Desktop App) - Interactive conversations, natural language
-
-**For Claude Code:**
-1. Go to [claude.ai](https://claude.ai)
-2. Download Claude Code for your computer
-3. Follow the installation instructions
-
-**For Claude Cowork:**
-1. Go to [claude.ai](https://claude.ai)
-2. Download Claude Cowork desktop app for your computer
-3. Follow the installation instructions
-
-**Installation is the same for both** - they both read from the `.claude/` directory structure created by install.sh.
-
-See [Cowork vs Code Guide](docs/COWORK-VS-CODE.md) to understand how skills and agents work in each environment.
-
-## Step 1: Get the Kit
-
-**Option A: Use as a template (easiest)**
-1. Click the green **"Use this template"** button on GitHub
-2. Name your new repo
-3. Click **Create repository**
-
-**Option B: Add to existing project**
 ```bash
-git clone https://github.com/sunnypatneedi/claude-starter-kit.git /tmp/kit
-cp -r /tmp/kit/agents /tmp/kit/skills /tmp/kit/hooks your-project/
-cp /tmp/kit/CLAUDE.md your-project/
+/tmp/loops-with-receipts/get-started.sh
 ```
 
-## Step 2: Open in Claude Code
+The script shows the plan: which files it will add or change, the snapshot, the on flag, and `receipts/`. It waits for you to type `yes`.
 
-1. Open Claude Code
-2. Navigate to your project folder
-3. Claude will automatically detect the kit
+If you already reviewed the plan and want to approve it in the same command:
 
-## Step 3: Try It Out
-
-Just talk to Claude normally. Here are some things to try:
-
-**Personal productivity:**
-> "Help me plan my day. I have a lot to do and feel overwhelmed."
-
-**Writing help:**
-> "I need to write an email to my team about a project delay. Help me write it clearly and professionally."
-
-**Code review:**
-> "Review this function and tell me if there are any issues."
-
-**Business help:**
-> "I'm preparing to pitch investors. What should I cover?"
-
-## Using Slash Commands (Claude Code Only)
-
-In Claude Code CLI, you can also use quick commands:
-
-| Command | What it does |
-|---------|--------------|
-| `/daily-plan` | Creates a structured plan for today |
-| `/weekly-review` | Helps you reflect on the week |
-| `/code-review` | Runs a code review checklist |
-| `/goal-setting` | Helps define and track goals |
-
-Type the command and Claude will guide you through it.
-
-## Using in Claude Cowork (Desktop App)
-
-In Cowork, reference skills and agents naturally:
-
-**Skills:**
-- "Use the code-review skill to check this function"
-- "Help me with daily-plan skill"
-- "Apply the systems-decompose skill to this feature"
-
-**Agents:**
-- "Read the fundraising-expert agent and use that approach"
-- "Apply the code-architect methodology to this design"
-
-Claude will automatically read the relevant files from `.claude/skills/` and `.claude/agents/`.
-
-See [Cowork vs Code Guide](docs/COWORK-VS-CODE.md) for detailed differences.
-
-## Customizing for Your Project
-
-Edit `CLAUDE.md` in your project to add:
-
-1. **Your project description** - So Claude understands context
-2. **Your tech stack** - So Claude gives relevant advice
-3. **Your rules** - Things Claude should always do or avoid
-
-Example:
-```markdown
-## My Project
-**Name**: My Awesome App
-**What it does**: A task manager for teams
-**Tech stack**: React, Node.js, PostgreSQL
-
-## My Rules
-1. Always use TypeScript
-2. Write tests for new features
-3. Never commit API keys
+```bash
+/tmp/loops-with-receipts/get-started.sh --yes
 ```
 
-## Common Questions
+You can also paste the repo link to your agent and say "integrate". The agent follows [INTEGRATE.md](INTEGRATE.md), which runs the same steps and also ends with loop mode on.
 
-**Q: Do I need to be technical to use this?**
-No! The personal and business helpers work great for non-technical tasks. Just ignore the engineering helpers if they don't apply to you.
+`install.sh` still copies the older starter-kit files into `.claude/`. At the end it runs this same Get Started step, so that path also ends with loop mode on.
 
-**Q: Do I have to memorize commands?**
-No. Just describe what you need and Claude figures out which helper to use.
+## 3. Check
 
-**Q: Can I add my own helpers?**
-Yes! Create a `.md` file in the `agents/` folder with instructions for Claude.
+```bash
+/tmp/loops-with-receipts/verify-install.sh
+```
 
-**Q: What if I only want some helpers?**
-Delete the folders you don't need. For example, remove `agents/engineering/` if you don't code.
+Run that from your project folder. It passes only when loop mode is on and the first receipt is present. It fails if the kit is installed but loop mode is off.
 
-## Need Help?
+## 4. What you should see
 
-- [Claude Code Documentation](https://docs.anthropic.com/claude-code)
-- [Open an issue](../../issues) if something doesn't work
+- `.loops-with-receipts/loop-mode.json` with `"loop_mode": "on"`
+- `.loops-with-receipts/LOOP-MODE.md`
+- a short pointer in `CLAUDE.md`, `AGENTS.md`, or `.cursor/rules/`
+- `receipts/` with the first install receipt
+- a snapshot under `.loops-with-receipts/snapshot/`
 
----
+## 5. Go back
 
-**Next step**: Open your project in Claude Code and try asking for help!
+Say "revert loops with receipts", or run:
+
+```bash
+python3 /tmp/loops-with-receipts/scripts/loops_mode.py revert
+```
+
+Revert asks for a yes, restores files that were changed, removes starter-kit files the install added (for example under `.claude/`), restores any file the install overwrote, removes the loop-mode flag, and keeps `receipts/` as history. User files that already existed and were not overwritten stay untouched. If an added file was edited after install, revert refuses and shows the diff. See [REVERT.md](REVERT.md).
+
+Running Get Started again when loop mode is already on changes nothing.

@@ -1,3 +1,15 @@
+## Get Started turns loop mode on
+
+From your project, run `get-started.sh` from this kit. It shows the plan, waits for a yes, installs loop mode, and writes `.loops-with-receipts/loop-mode.json` with `"loop_mode": "on"`.
+
+Pasting the repo link and saying "integrate" does the same thing. See [INTEGRATE.md](INTEGRATE.md).
+
+The plugin marketplace and a file copy do not turn loop mode on by themselves. `install.sh` copies the starter-kit files and then runs Get Started, so it ends with loop mode on.
+
+`verify-install.sh` fails if the kit is installed but loop mode is off.
+
+To go back, say "revert loops with receipts". Revert also removes starter-kit files the install added and restores any it overwrote. It keeps `receipts/`.
+
 # Quick Start Guide
 
 Get up and running with Claude Starter Kit in 5 minutes.
