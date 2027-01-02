@@ -1,7 +1,7 @@
 {
   "name": "claude-starter-kit",
   "version": "1.0.0",
-  "description": "Comprehensive Claude Code configuration with 30+ agents, 25+ skills, and 10+ hooks organized by Personal, Business, and Engineering domains",
+  "description": "Comprehensive Claude Code configuration with 30+ agents, 25+ skills, and 10+ hooks organized by Personal, Business, and Engineering domains. Installing the plugin does not turn loop mode on. Run get-started.sh in the project to install Loops with Receipts and turn loop mode on.",
   "author": "Sunny Patneedi",
   "license": "CC-BY-SA-4.0",
   "repository": "https://github.com/sunnypatneedi/claude-starter-kit",

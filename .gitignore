@@ -38,3 +38,4 @@ INTERNAL_*.md
 PLANNING_*.md
 TODO_*.md
 NOTES_*.md
+__pycache__/

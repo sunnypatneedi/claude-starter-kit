@@ -1,0 +1,18 @@
+# LOOP-MODE.md
+
+Loop mode is on only when `.loops-with-receipts/loop-mode.json` exists and says `"loop_mode": "on"`.
+
+For every task:
+
+1. **Check.** Note what will be checked and how, before acting. Follow the user's existing approval rules.
+2. **Act.** Do the work within those rules. Draft by default when approval is required.
+3. **Verify.** Run a real check. Model-written text is not verification evidence. If something could not be checked, say so.
+4. **Receipt.** Append a receipt to `receipts/<YYYY-MM>.jsonl` using data structure 0.3.0: loop, run date, finding, checks, evidence type, status, and next action if any. Append follow-ups later; never edit a written receipt. Record only real facts. Leave unknown values out or null.
+
+Replies:
+
+- Lead with the overview, grouped as **Needs your review** (pending items and unresolved failed checks), **Worth knowing**, and **Resolved**.
+- Give the timeline or all details when asked.
+- Keep the reply short. Existing reply rules of the host still apply.
+
+To leave loop mode, the user says: revert loops with receipts.

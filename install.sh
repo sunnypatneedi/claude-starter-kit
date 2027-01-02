@@ -43,6 +43,16 @@ fi
 # Determine script location and source directory
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
+LOOPS_YES=""
+for arg in "$@"; do
+    if [ "$arg" = "--yes" ]; then
+        LOOPS_YES="--yes"
+    fi
+done
+
+# Snapshot existing starter-kit targets so revert can restore or remove them.
+python3 "$SCRIPT_DIR/scripts/loops_mode.py" starter-begin --project "$PWD"
+
 # Create .claude directory structure
 print_status "Creating .claude directory structure..."
 mkdir -p .claude/agents
@@ -163,3 +173,13 @@ echo "  4. Start using Claude with your new configuration!"
 echo ""
 
 print_success "Happy coding!"
+
+# Record which starter-kit files were added or overwritten, then turn loop mode on.
+python3 "$SCRIPT_DIR/scripts/loops_mode.py" starter-end --project "$PWD"
+echo ""
+echo "Get Started also turns loop mode on."
+if [ -n "$LOOPS_YES" ]; then
+    python3 "$SCRIPT_DIR/scripts/loops_mode.py" integrate --yes --project "$PWD"
+else
+    python3 "$SCRIPT_DIR/scripts/loops_mode.py" integrate --project "$PWD"
+fi

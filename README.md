@@ -177,6 +177,14 @@ Tell me about an AI workflow your team uses and what you need to see before trus
 
 See the [full skills index](skills/README.md). You can ask Claude in plain language, for example "Review my code" or "Help me plan my week."
 
+## Get Started turns loop mode on
+
+Run [get-started.sh](get-started.sh) in your project, or paste this repo link and say "integrate". Either path shows the plan, waits for a yes, installs Loops with Receipts, and writes `.loops-with-receipts/loop-mode.json` with loop mode on. It also creates `receipts/` and a first receipt. See [GETTING-STARTED.md](GETTING-STARTED.md).
+
+To go back, say "revert loops with receipts". Revert removes the loop-mode flag, restores files that were changed, removes starter-kit files the install added, and keeps `receipts/`. See [REVERT.md](REVERT.md).
+
+The plugin marketplace copies helper files. It does not turn loop mode on. After a plugin install, run `get-started.sh`.
+
 ## Other ways to install and customize
 
 <details>
