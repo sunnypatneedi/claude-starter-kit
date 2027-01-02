@@ -85,3 +85,26 @@ python3 scripts/decision_profile.py domains --text "Add a cache with a TTL"
 ```
 
 The index reads `.claude/commands`, `.cursor/commands`, `.codex/prompts`, sections of `AGENTS.md` and `CLAUDE.md`, any prompt library you point at, and the prompts you typed in Claude Code, Codex and Cursor session history. It writes `.loops-with-receipts/profile/prompts-index.jsonl` and `prompts-index.md`, redacted, with personal-topic prompts dropped, and kept out of git like the rest of the profile. It writes nothing without a yes.
+
+## Correct a domain tag
+
+```bash
+python3 scripts/decision_profile.py retag --project . --decision-id <id> --domain Naming
+```
+
+The correction is appended to `.loops-with-receipts/profile/edits.jsonl`. It is reapplied on rebuild, and similar questions use it as a user-specific hint.
+
+## Domain floor skills and cold start
+
+See [TASTE-SKILLS.md](TASTE-SKILLS.md).
+
+```bash
+python3 scripts/decision_profile.py cold-start --project .
+python3 scripts/decision_profile.py reference-add --project . --source reference --domain Design --text "Quiet editorial layout"
+python3 scripts/decision_profile.py this-or-that --project . --question "Grid or stack?" --option-a Grid --option-b Stack --pick b
+python3 scripts/decision_profile.py skills-draft --project . --domain Design
+```
+
+`skills-draft` prints the full skill and the held-out score. It saves only with `--yes`. If `--skill-repo` is public or its visibility cannot be confirmed, it refuses. With no repo, it saves to `.loops-with-receipts/skills/`. Revert keeps those skills unless you delete them yourself.
+
+Reference signals use source `reference`, `own-work`, or `stated`. They are stored in `references.jsonl`, stay out of `decisions.jsonl`, and never count toward held-out accuracy. A URL is shown in a preview and is not fetched. Images are described locally. Nothing is uploaded.

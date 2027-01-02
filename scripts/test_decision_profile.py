@@ -786,6 +786,205 @@ def test_prompt_index(tmp: Path):
     check("prompts-show filters by domain", p.returncode == 0 and "security-review" in p.stdout and "design-polish" not in p.stdout, p.stdout)
 
 
+
+def test_fixed_domain_patterns(tmp: Path):
+    domains = dp.load_domains()
+    naming_email = dp.classify_decision_domains(
+        "Which email address should we use as the product name?",
+        ["hello@example.com", "team@example.com"],
+        "hello@example.com",
+        row_type="naming",
+        domains=domains,
+    )
+    check("naming question that mentions an email address is Naming", naming_email["primary"] == "Naming", naming_email)
+    tagline = dp.classify_decision_domains(
+        "Which tagline should go on the landing page?",
+        ["Short and plain", "Long and playful"],
+        "Short and plain",
+        row_type="naming",
+        domains=domains,
+    )
+    check("tagline question is Copy", tagline["primary"] == "Copy", tagline)
+    call_it = dp.classify_decision_domains(
+        "What should we call it?",
+        ["Northstar", "Fieldnote"],
+        "Fieldnote",
+        row_type="naming",
+        domains=domains,
+    )
+    check("call it question is Naming", call_it["primary"] == "Naming", call_it)
+    domain_name = dp.classify_decision_domains(
+        "Which domain name should the sign-in address use?",
+        ["app.example", "hello.example"],
+        "app.example",
+        row_type="naming",
+        domains=domains,
+    )
+    check("domain name question is Naming", domain_name["primary"] == "Naming", domain_name)
+    check("domain name question is not Authentication", domain_name["primary"] != "Authentication", domain_name)
+
+
+def test_retag_survives_rebuild_and_hints(tmp: Path):
+    proj = tmp / "proj_retag"
+    proj.mkdir()
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    cdir = tmp / "claude_retag"
+    cdir.mkdir()
+    make_claude_fixture(cdir)
+    p = run_py("decision_profile.py", "build", "--yes", "--project", proj, "--claude-dir", cdir, "--no-receipts")
+    check("retag fixture build exits 0", p.returncode == 0, p.stdout + p.stderr)
+    pdir = proj / ".loops-with-receipts" / "profile"
+    decs = [json.loads(l) for l in (pdir / "decisions.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    target = next(d for d in decs if "visual style" in d["question"].lower())
+    p = run_py("decision_profile.py", "retag", "--project", proj, "--decision-id", target["id"], "--domain", "Brand")
+    check("retag exits 0", p.returncode == 0, p.stdout + p.stderr)
+    edits = [json.loads(l) for l in (pdir / "edits.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    check("retag is stored in edits.jsonl", any(e.get("type") == "retag" and e.get("decision_id") == target["id"] and e.get("domain") == "Brand" for e in edits), edits)
+    after = [json.loads(l) for l in (pdir / "decisions.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    got = next(d for d in after if d["id"] == target["id"])
+    check("retag updates the decision domain", got["domain"] == "Brand" and got.get("domain_corrected_by_user") is True, got)
+
+    p = run_py("decision_profile.py", "build", "--yes", "--project", proj, "--claude-dir", cdir, "--no-receipts")
+    check("rebuild after retag exits 0", p.returncode == 0, p.stdout + p.stderr)
+    rebuilt = [json.loads(l) for l in (pdir / "decisions.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    got = next(d for d in rebuilt if d["id"] == target["id"])
+    check("retag survives rebuild", got["domain"] == "Brand" and got.get("domain_corrected_by_user") is True, got)
+
+    hints = dp._retag_hints(rebuilt, dp.load_edits(pdir))
+    similar = dp.classify_decision_domains(
+        "Which visual style should we use for the settings page?",
+        ["Swiss minimal", "Terminal retro"],
+        "Swiss minimal",
+        row_type="visual",
+        domains=dp.load_domains(proj),
+        hints=hints,
+    )
+    plain = dp.classify_decision_domains(
+        "Which visual style should we use for the settings page?",
+        ["Swiss minimal", "Terminal retro"],
+        "Swiss minimal",
+        row_type="visual",
+        domains=dp.load_domains(proj),
+    )
+    check("user correction is used as a hint for a similar question", similar["scores"].get("Brand", 0) > plain["scores"].get("Brand", 0), {"similar": similar, "plain": plain})
+
+
+def _write_profile_decisions(proj: Path, rows: list):
+    pdir = proj / ".loops-with-receipts" / "profile"
+    pdir.mkdir(parents=True, exist_ok=True)
+    with (pdir / "decisions.jsonl").open("w", encoding="utf-8") as f:
+        for row in rows:
+            f.write(json.dumps(row) + "\n")
+    return pdir
+
+
+def _design_rows(n: int):
+    rows = []
+    for i in range(n):
+        rows.append({
+            "id": "dec-skill-%03d" % i,
+            "date": "2026-12-%02d" % (i + 1),
+            "source": "synthetic",
+            "kind": "taste",
+            "product_type": "web-app",
+            "question": "Which layout option should the sample page use?",
+            "options": ["Grid", "Stack"],
+            "recommended": "Grid",
+            "picked": "Stack",
+            "confidence": "high",
+            "superseded_by": None,
+            "domain": "Design",
+            "secondary_domains": [],
+            "domain_confidence": "high",
+        })
+    return rows
+
+
+def test_skill_draft_and_public_repo_refusal(tmp: Path):
+    proj = tmp / "proj_skills"
+    proj.mkdir()
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    _write_profile_decisions(proj, _design_rows(3))
+    p = run_py("decision_profile.py", "skills-draft", "--project", proj, "--domain", "Design")
+    check("skill draft preview exits 0", p.returncode == 0, p.stdout + p.stderr)
+    check("skill draft shows full text", "name: design-floor" in p.stdout and "## In one screen" in p.stdout and "## Evidence" in p.stdout, p.stdout)
+    check("skill draft shows held-out status", "draft, not yet proven" in p.stdout or "proven" in p.stdout, p.stdout)
+    check("skill draft without yes saves nothing", not (proj / ".loops-with-receipts" / "skills" / "design-floor" / "SKILL.md").exists())
+
+    p = run_py("decision_profile.py", "skills-draft", "--project", proj, "--domain", "Design", "--yes")
+    skill = proj / ".loops-with-receipts" / "skills" / "design-floor" / "SKILL.md"
+    check("skill draft --yes saves to local skills folder", p.returncode == 0 and skill.is_file(), p.stdout + p.stderr)
+    text = skill.read_text(encoding="utf-8") if skill.is_file() else ""
+    for heading in ("## In one screen", "## Avoid", "## Starting defaults", "## How to present options", "## Still open", "## Evidence"):
+        check("saved skill has " + heading, heading in text, text)
+    check("unproven skill is labeled draft, not yet proven", "draft, not yet proven" in text, text)
+    check("skill draft prints link commands and does not claim to run them", "Link commands (not run)" in p.stdout and "check Cursor docs" in p.stdout, p.stdout)
+
+    remote_repo = tmp / "skill_repo_with_remote"
+    remote_repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(remote_repo)], check=True)
+    subprocess.run(["git", "-C", str(remote_repo), "remote", "add", "origin", "https://example.com/skills.git"], check=True)
+    p = run_py("decision_profile.py", "skills-draft", "--project", proj, "--domain", "Design", "--skill-repo", remote_repo, "--yes")
+    check("skill repo with a remote is refused", p.returncode == 3 and "Refused" in p.stdout, p.stdout + p.stderr)
+    check("refused skill repo was not written", not (remote_repo / "design-floor" / "SKILL.md").exists())
+
+    local_repo = tmp / "skill_repo_local"
+    local_repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(local_repo)], check=True)
+    p = run_py("decision_profile.py", "skills-draft", "--project", proj, "--domain", "Design", "--skill-repo", local_repo, "--yes")
+    check("local skill repo with no remote is accepted", p.returncode == 0 and (local_repo / "design-floor" / "SKILL.md").is_file(), p.stdout + p.stderr)
+
+
+def test_cold_start_signals_stay_out_of_scoring(tmp: Path):
+    proj = tmp / "proj_cold"
+    proj.mkdir()
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    pdir = _write_profile_decisions(proj, _design_rows(2))
+    p = run_py("decision_profile.py", "cold-start", "--project", proj)
+    check("cold start asks for reference material", p.returncode == 0 and "tasteboard" in p.stdout and "proud of" in p.stdout, p.stdout)
+    p = run_py("decision_profile.py", "reference-add", "--project", proj, "--source", "reference", "--domain", "Design", "--text", "A quiet editorial layout")
+    check("reference signal saved", p.returncode == 0, p.stdout + p.stderr)
+    p = run_py("decision_profile.py", "reference-add", "--project", proj, "--source", "own-work", "--domain", "Design", "--text", "A portfolio screen")
+    check("own-work signal saved", p.returncode == 0, p.stdout + p.stderr)
+    p = run_py("decision_profile.py", "reference-add", "--project", proj, "--source", "stated", "--domain", "Naming", "--text", "Short plain names")
+    check("stated signal saved", p.returncode == 0, p.stdout + p.stderr)
+    refs = [json.loads(l) for l in (pdir / "references.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    check("reference sources are tagged", {r["source"] for r in refs} == {"reference", "own-work", "stated"}, refs)
+    check("reference signals are marked out of scoring", all(r.get("counts_toward_score") is False for r in refs), refs)
+    decs = [json.loads(l) for l in (pdir / "decisions.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    check("reference signals are not stored as decisions", all(d.get("source") not in ("reference", "own-work", "stated") for d in decs), decs)
+
+    p = run_py("decision_profile.py", "reference-add", "--project", proj, "--source", "reference", "--domain", "Design", "--url", "https://example.com/mood")
+    check("URL preview does not save without yes", p.returncode == 0 and "not fetched" in p.stdout and len(refs) == 3, p.stdout)
+    refs2 = [json.loads(l) for l in (pdir / "references.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    check("URL without yes is not saved", len(refs2) == 3, refs2)
+
+    before = dp.score_held_out(decs)
+    mixed = list(decs) + [{"id": "ref-x", "date": "2026-12-20", "source": "reference", "options": ["A", "B"], "picked": "A", "recommended": "B", "confidence": "high", "superseded_by": None, "domain": "Design"}]
+    after = dp.score_held_out(mixed)
+    check("reference source does not change held-out counts", before.get("scorable_count") == after.get("scorable_count"), {"before": before.get("scorable_count"), "after": after.get("scorable_count")})
+
+    p = run_py("decision_profile.py", "this-or-that", "--project", proj, "--question", "Grid or stack for the sample card?", "--option-a", "Grid", "--option-b", "Stack", "--pick", "b", "--domain", "Design")
+    check("this-or-that saves a real pick", p.returncode == 0, p.stdout + p.stderr)
+    decs2 = [json.loads(l) for l in (pdir / "decisions.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    check("this-or-that pick is a decision", any(d.get("source") == "this-or-that" and d.get("picked") == "Stack" for d in decs2), decs2)
+
+
+def test_revert_keeps_skills(tmp: Path):
+    proj = tmp / "proj_revert_skills"
+    proj.mkdir()
+    (proj / "CLAUDE.md").write_text("# Sample\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    p_int = run_py("loops_mode.py", "integrate", "--yes", "--project", proj)
+    check("integrate for skill revert exits 0", p_int.returncode == 0, p_int.stdout + p_int.stderr)
+    skill = proj / ".loops-with-receipts" / "skills" / "design-floor" / "SKILL.md"
+    skill.parent.mkdir(parents=True, exist_ok=True)
+    skill.write_text("---\nname: design-floor\ndescription: Sample.\n---\n", encoding="utf-8")
+    p_rev = run_py("loops_mode.py", "revert", "--yes", "--project", proj)
+    check("revert with skills exits 0", p_rev.returncode == 0, p_rev.stdout + p_rev.stderr)
+    check("revert keeps saved skills", skill.is_file(), p_rev.stdout)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp_str:
         tmp = Path(tmp_str)
@@ -797,6 +996,11 @@ def main():
         test_per_domain_prediction_and_scoring(tmp)
         test_domains_on_built_profile(tmp)
         test_prompt_index(tmp)
+        test_fixed_domain_patterns(tmp)
+        test_retag_survives_rebuild_and_hints(tmp)
+        test_skill_draft_and_public_repo_refusal(tmp)
+        test_cold_start_signals_stay_out_of_scoring(tmp)
+        test_revert_keeps_skills(tmp)
     if failures:
         print(f"Tests failed: {len(failures)}")
         return 1

@@ -9,3 +9,5 @@ For agents. Trigger: the user says "revert loops with receipts".
 5. **Revert.** After the yes, run `python3 scripts/loops_mode.py revert --yes --project <project>`. It writes a final receipt first, then restores modified files from the snapshot, removes added starter-kit and loop-mode files, and removes the loop-mode flag.
 6. **Confirm.** The command recomputes sha256 of restored files and compares them with the sha256 before install. It reports each match, that added starter-kit files are gone, and whether the flag is gone. Do not claim success if any check fails.
 7. **Tell the user** the setup is back to how it was, loop mode is off, starter-kit copies the install added are gone, receipts were kept as history, and `.loops-with-receipts/profile/` was kept unless the user explicitly approved deleting it.
+
+Saved domain floor skills under `.loops-with-receipts/skills/`, or in a private skill repo, are kept on revert unless you explicitly delete them.

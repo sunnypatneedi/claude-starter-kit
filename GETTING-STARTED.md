@@ -46,7 +46,7 @@ Run that from your project folder. It passes only when loop mode is on and the f
 
 ## Optional: learn from past sessions
 
-After Get Started turns loop mode on, you can opt in to building a local decision profile from your Claude Code, Codex, and Cursor sessions. It previews what will be read first and asks for a separate yes. Pass `--learn-sessions` to `get-started.sh` or run `python3 scripts/decision_profile.py build`. See [DECISION-PROFILE.md](DECISION-PROFILE.md).
+After Get Started turns loop mode on, you can opt in to building a local decision profile from your Claude Code, Codex, and Cursor sessions. It previews what will be read first and asks for a separate yes. Pass `--learn-sessions` to `get-started.sh` or run `python3 scripts/decision_profile.py build`. See [DECISION-PROFILE.md](DECISION-PROFILE.md) and [TASTE-SKILLS.md](TASTE-SKILLS.md).
 
 ## 5. Go back
 

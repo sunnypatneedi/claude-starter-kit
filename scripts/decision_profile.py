@@ -1301,56 +1301,247 @@ def _keyword_hits(text: str, keyword: str) -> int:
     return len(re.findall(pat, text))
 
 
-def classify_domains(text: str, domains: list = None) -> dict:
-    """Return {primary, secondary, confidence, scores} for a piece of text."""
+
+# Phrase rules: (domain name, regex, weight). Scored per field.
+DOMAIN_PHRASES = [
+    ("Naming", r"\b(name|names|named|naming|rename|renamed|call it|called)\b", 2.0),
+    ("Naming", r"\b(domain name|web address|sign-in address|contact address|email address|address pattern|\.com|\.app|\.dev)\b", 2.0),
+    ("Naming", r"\bdomain\b(?! moves)", 1.5),
+    ("Naming", r"\bfolder name\b|\brepo rename\b", 2.0),
+    ("Copy", r"\btagline\b|\bheadline\b|\bwording\b|\bcopy\b(?! of)|\bsentence\b|\bpositioning\b", 2.0),
+    ("Brand", r"\bbrand\b|\bbranding\b|\blogo\b|\bbrand icons?\b|\bopen graph\b|\bpositioning\b", 2.0),
+    ("Design", r"\b(design|visual|visuals|mock|mocks|look|layout|font|serif|palette|theme|minimal|minimalist|polish|polished|icon|ui|style|motion|light and dark|dark look)\b", 1.5),
+    ("Release", r"\b(merge|merged|republish|republished|publish|draft pr|draft prs|release|shipyard|testflight|launch playbooks?|app store)\b", 1.8),
+    ("Onboarding", r"\b(onboarding|first run|get started|getting started|integrate|revert|loop mode|install|trigger words?|trial run)\b", 1.8),
+    ("Pricing", r"\b(price|priced|unpriced|pricing|free|paid|upgrade|founding|stripe|checkout|offer|business model|open-core|payment)\b", 1.8),
+    ("Tests", r"\b(unit tests?|test suite|checks?|verify|verification|test mode)\b", 1.2),
+    ("Infrastructure", r"\b(hosting|replit|cloudflare|dns|routines?|worktree|mac|cloud vm|monorepo|repo layout|stack|deploy|deploys)\b", 1.6),
+    ("Security", r"\b(security|token|secret|privacy|private|local only)\b", 1.5),
+    ("Product", r"\b(start on|start-on|plan|build|prototype|lesson|next|hold|later|extend|park|skill|skills|draft it|double down|bet)\b", 1.0),
+    ("SEO", r"\b(seo|search console)\b", 2.5),
+    ("Data", r"\b(knowledge base|sweep|backup|labeling|database|schema)\b", 1.2),
+    ("Authentication", r"\b(auth|authentication|firebase|replit auth|sign in|sign-in|signin|login|log in|oauth|passkey)\b", 2.0),
+    ("Performance", r"\b(performance|latency|bundle size|startup time|slow)\b", 1.8),
+    ("Caching", r"\b(cache|caching|cached|ttl|cache invalidation)\b", 2.0),
+    ("Evals", r"\b(evals?|evaluation|grader|rubric)\b", 2.0),
+    ("Accessibility", r"\b(accessibility|accessible|a11y|screen reader|wcag)\b", 2.0),
+    ("Marketing", r"\b(marketing|campaign|waitlist|newsletter|outreach)\b", 1.6),
+    ("GEO", r"\b(generative engine optimization|ai search|ai answers)\b", 2.2),
+    ("AEO", r"\b(answer engine|answer engine optimization|featured snippet)\b", 2.2),
+]
+
+DOMAIN_NEGATIVE = [
+    ("Tests", r"\btest mode\b", 1.2),
+    ("Copy", r"\bcopy of\b|\bprinciples copy\b", 2.0),
+    ("Authentication", r"\b(sign-in|signin|login) address\b", 2.0),
+    ("Security", r"\bprivacy contact\b", 1.5),
+]
+
+# Existing row type, or the kit's kind mapped onto it.
+ROW_TYPE_PRIORS = {
+    "visual": {"Design": 2.0},
+    "naming": {"Naming": 1.5},
+    "offer": {"Pricing": 1.5},
+    "build": {"Product": 0.5},
+    "card": {},
+}
+KIND_TO_ROW_TYPE = {
+    "taste": "visual",
+    "naming": "naming",
+    "build": "build",
+    "scope": "build",
+    "other": "card",
+}
+
+FIELD_WEIGHT_QUESTION = 3.0
+FIELD_WEIGHT_OPTIONS = 1.5
+FIELD_WEIGHT_PICK = 1.0
+USER_HINT_BOOST = 3.0
+_HINT_STOP = {
+    "the", "a", "an", "and", "or", "to", "of", "for", "in", "on", "is", "it", "this", "that",
+    "with", "should", "what", "which", "how", "do", "i", "my", "we", "you", "be", "as", "at",
+}
+
+
+def _options_text(options) -> str:
+    if options is None:
+        return ""
+    if isinstance(options, str):
+        return options
+    return " ".join(str(o) for o in options)
+
+
+def _row_type(decision: dict) -> str:
+    explicit = decision.get("row_type")
+    if explicit in ROW_TYPE_PRIORS:
+        return explicit
+    kind = decision.get("kind")
+    if kind in KIND_TO_ROW_TYPE:
+        return KIND_TO_ROW_TYPE[kind]
+    return "card"
+
+
+def _content_tokens(text: str) -> set:
+    return {t for t in re.findall(r"[a-z0-9]+", (text or "").lower()) if t not in _HINT_STOP and len(t) > 2}
+
+
+def _score_field(text: str, weight: float, scores: dict, question_field: bool) -> None:
+    low = (text or "").lower()
+    if not low:
+        return
+    for dom, pat, wt in DOMAIN_PHRASES:
+        n = len(re.findall(pat, low))
+        if n:
+            scores[dom] = scores.get(dom, 0.0) + weight * wt * min(n, 3)
+    for dom, pat, wt in DOMAIN_NEGATIVE:
+        if re.search(pat, low):
+            scores[dom] = scores.get(dom, 0.0) - weight * wt
+    if question_field and re.search(r"\bchecks?\b", low):
+        scores["Tests"] = scores.get("Tests", 0.0) + 3.0
+    if re.search(r"\bwho to name\b|\breal names\b|\bname anyone\b", low):
+        scores["Naming"] = scores.get("Naming", 0.0) - weight * 2.0
+        scores["Copy"] = scores.get("Copy", 0.0) + weight * 2.0
+
+
+def classify_decision_domains(
+    question: str,
+    options=None,
+    picked: str = "",
+    row_type: str = None,
+    skipped: bool = False,
+    domains: list = None,
+    hints: list = None,
+) -> dict:
+    """Field-aware domain tag. Question weighs more than options, which weigh more than the pick."""
     domains = domains if domains is not None else load_domains()
-    low = normalize_text(text)
+    by_name = {d["name"]: d for d in domains}
     scores = {}
+    q = str(question or "")
+    o = _options_text(options)
+    p = "" if picked is None else str(picked)
+    _score_field(q, FIELD_WEIGHT_QUESTION, scores, True)
+    _score_field(o, FIELD_WEIGHT_OPTIONS, scores, False)
+    _score_field(p, FIELD_WEIGHT_PICK, scores, False)
+
+    # User-added domains keep keyword matching, weighted by field.
     for d in domains:
-        if d["id"] == "other":
+        if not d.get("user_added") or d["id"] == "other":
             continue
-        hits = 0
-        for kw in d.get("keywords") or []:
-            hits += _keyword_hits(low, kw)
-        if hits:
-            scores[d["id"]] = hits
-    by_id = {d["id"]: d for d in domains}
+        for text, w in ((q, FIELD_WEIGHT_QUESTION), (o, FIELD_WEIGHT_OPTIONS), (p, FIELD_WEIGHT_PICK)):
+            hits = sum(_keyword_hits(normalize_text(text), kw) for kw in d.get("keywords") or [])
+            if hits:
+                scores[d["name"]] = scores.get(d["name"], 0.0) + w * hits
+
+    if row_type == "visual" and re.search(r"\b(assets?|screenshots?|landing pages?|preview)\b", q.lower()):
+        scores["Release"] = scores.get("Release", 0.0) - 4.0
+
+    for dom, boost in ROW_TYPE_PRIORS.get(row_type or "", {}).items():
+        scores[dom] = scores.get(dom, 0.0) + boost
+
+    if hints:
+        qtok = _content_tokens(q)
+        for htoks, hdom in hints:
+            if hdom and len(qtok & set(htoks)) >= 2:
+                scores[hdom] = scores.get(hdom, 0.0) + USER_HINT_BOOST
+
+    scores = {k: v for k, v in scores.items() if v > 0 and k in by_name}
     if not scores:
+        if (row_type in ("card", "build")) and not skipped:
+            primary = "Product" if "Product" in by_name else "Other"
+            return {"primary": primary, "secondary": [], "confidence": "low", "scores": {}}
         return {"primary": "Other", "secondary": [], "confidence": "low", "scores": {}}
-    order = {d["id"]: i for i, d in enumerate(domains)}
-    ranked = sorted(scores.items(), key=lambda kv: (-kv[1], order.get(kv[0], 999)))
-    top_id, top_hits = ranked[0]
-    second_hits = ranked[1][1] if len(ranked) > 1 else 0
-    secondary = [i for i, h in ranked[1:] if h * 2 >= top_hits]
-    parent = by_id.get(top_id, {}).get("parent")
-    if parent and parent in by_id and parent not in secondary:
-        secondary.append(parent)
-    if top_hits >= 3 and top_hits - second_hits >= 2:
+
+    order = {d["name"]: i for i, d in enumerate(domains)}
+    ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
+    top, ts = ranked[0]
+    ss = ranked[1][1] if len(ranked) > 1 else 0.0
+    margin = ts - ss
+    secondary = [name for name, val in ranked[1:] if val * 2 >= ts]
+    parent_id = by_name.get(top, {}).get("parent")
+    if parent_id:
+        parent_name = next((d["name"] for d in domains if d["id"] == parent_id), None)
+        if parent_name and parent_name not in secondary and parent_name != top:
+            secondary.append(parent_name)
+    if ts >= 6 and margin >= 3:
         conf = "high"
-    elif top_hits >= 2:
+    elif ts >= 3 and margin >= 1.5:
         conf = "medium"
     else:
         conf = "low"
     return {
-        "primary": by_id[top_id]["name"],
-        "secondary": [by_id[s]["name"] for s in secondary if s in by_id],
+        "primary": top,
+        "secondary": secondary,
         "confidence": conf,
-        "scores": {by_id[k]["name"]: v for k, v in ranked if k in by_id},
+        "scores": {k: round(v, 3) for k, v in ranked},
     }
 
 
-def tag_decision_domains(decisions: list, domains: list) -> None:
+def classify_domains(text: str, domains: list = None) -> dict:
+    """Classify a single piece of text (a prompt or a command) by domain."""
+    return classify_decision_domains(text, "", "", row_type=None, skipped=True, domains=domains)
+
+
+def _retag_hints(decisions: list, edits: list) -> list:
+    by_id = {d.get("id"): d for d in decisions}
+    hints = []
+    for e in edits or []:
+        if e.get("type") != "retag":
+            continue
+        d = by_id.get(e.get("decision_id"))
+        if not d or not e.get("domain"):
+            continue
+        toks = _content_tokens(str(d.get("question") or ""))
+        if len(toks) >= 2:
+            hints.append((toks, e["domain"]))
+    return hints
+
+
+def apply_domain_corrections(decisions: list, edits: list, domains: list = None) -> None:
+    """Apply user retags. Corrections win over the classifier and survive a rebuild."""
+    names = domain_names() if domains is None else None
+    if domains is not None:
+        names = {}
+        for d in domains:
+            names[d["id"].lower()] = d["name"]
+            names[d["name"].lower()] = d["name"]
+    by_id = {d.get("id"): d for d in decisions}
+    for e in edits or []:
+        if e.get("type") != "retag":
+            continue
+        d = by_id.get(e.get("decision_id"))
+        if not d:
+            continue
+        dom = names.get(str(e.get("domain") or "").lower())
+        if not dom:
+            continue
+        d["domain"] = dom
+        if e.get("secondary_domains") is not None:
+            d["secondary_domains"] = [
+                names[s.lower()] for s in e.get("secondary_domains") or [] if str(s).lower() in names
+            ]
+        d["domain_confidence"] = "high"
+        d["domain_corrected_by_user"] = True
+
+
+def tag_decision_domains(decisions: list, domains: list, edits: list = None) -> None:
+    hints = _retag_hints(decisions, edits or [])
     for d in decisions:
-        text = " ".join([
+        picked = d.get("picked")
+        skipped = bool(d.get("skipped")) or picked in (None, "")
+        pick_bits = " ".join(x for x in ["" if picked is None else str(picked), str(d.get("pick_text") or "")] if x)
+        c = classify_decision_domains(
             str(d.get("question") or ""),
-            " ".join(str(o) for o in (d.get("options") or [])),
-            str(d.get("picked") or ""),
-            str(d.get("pick_text") or ""),
-        ])
-        c = classify_domains(text, domains)
+            d.get("options"),
+            pick_bits,
+            row_type=_row_type(d),
+            skipped=skipped,
+            domains=domains,
+            hints=hints,
+        )
         d["domain"] = c["primary"]
         d["secondary_domains"] = c["secondary"]
         d["domain_confidence"] = c["confidence"]
+    apply_domain_corrections(decisions, edits or [], domains)
 
 
 # ---------------------------------------------------------------------------
@@ -1820,6 +2011,7 @@ def score_held_out(decisions: list, min_held_out: int = MIN_HELD_OUT_DEFAULT):
         if d.get("superseded_by") is None
         and d.get("confidence") in ("high", "medium")
         and d.get("picked") not in ("unclear", "rejected", "other", None)
+        and d.get("source") not in ("reference", "own-work", "stated")
         and isinstance(d.get("options"), list)
         and len(d["options"]) >= 2
         and d["picked"] in d["options"]
@@ -2023,7 +2215,8 @@ def build_candidate(root: Path, overrides: dict = None):
     profile_dir = root / PROFILE_DIR_REL
     edits = load_edits(profile_dir)
     final_decisions, custom_prefs = apply_edits(deduped, edits)
-    tag_decision_domains(final_decisions, load_domains(root))
+    final_decisions = merge_local_picks(final_decisions, load_local_picks(profile_dir))
+    tag_decision_domains(final_decisions, load_domains(root), edits)
     summary = summarize_preferences(final_decisions, custom_prefs)
     score_info = score_held_out(final_decisions)
 
@@ -2656,7 +2849,7 @@ def cmd_edit(root: Path, decision_id: str, picked: str, kind: str, drop_id: str,
     existing = load_existing_decisions(profile_dir)
     edits = load_edits(profile_dir)
     updated, custom_prefs = apply_edits(existing, edits)
-    tag_decision_domains(updated, load_domains(root))
+    tag_decision_domains(updated, load_domains(root), edits)
     summary = summarize_preferences(updated, custom_prefs)
     score_info = score_held_out(updated)
 
@@ -2668,6 +2861,65 @@ def cmd_edit(root: Path, decision_id: str, picked: str, kind: str, drop_id: str,
     (profile_dir / "build-patterns.md").write_text(render_kind_markdown("Build patterns", summary.get("build", [])), encoding="utf-8")
     (profile_dir / "decision-profile.md").write_text(render_decision_profile_md(summary, updated, score_info), encoding="utf-8")
     print("Edit saved to edits.jsonl and profile summaries updated.")
+    return 0
+
+
+
+def cmd_retag(root: Path, decision_id: str, domain: str, secondary: str = None) -> int:
+    """Record a user domain correction in edits.jsonl and reapply it."""
+    profile_dir = root / PROFILE_DIR_REL
+    if not profile_dir.is_dir():
+        print("No decision profile found. Run build first.")
+        return 1
+    if not decision_id or not domain:
+        print("Provide --decision-id and --domain.")
+        return 2
+    domains = load_domains(root)
+    names = {}
+    for d in domains:
+        names[d["id"].lower()] = d["name"]
+        names[d["name"].lower()] = d["name"]
+    canon = names.get(domain.lower())
+    if not canon:
+        print("Unknown domain: " + domain)
+        return 2
+    existing = load_existing_decisions(profile_dir)
+    if decision_id not in {d.get("id") for d in existing}:
+        print("Unknown decision id: " + decision_id)
+        return 2
+    record = {
+        "type": "retag",
+        "decision_id": decision_id,
+        "domain": canon,
+        "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+    }
+    if secondary is not None:
+        secs = []
+        for part in secondary.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            name = names.get(part.lower())
+            if not name:
+                print("Unknown secondary domain: " + part)
+                return 2
+            secs.append(name)
+        record["secondary_domains"] = secs
+    edits_path = profile_dir / "edits.jsonl"
+    with edits_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    edits = load_edits(profile_dir)
+    updated, custom_prefs = apply_edits(existing, edits)
+    tag_decision_domains(updated, domains, edits)
+    summary = summarize_preferences(updated, custom_prefs)
+    score_info = score_held_out(updated)
+    with (profile_dir / "decisions.jsonl").open("w", encoding="utf-8") as f:
+        for d in updated:
+            f.write(json.dumps(d, ensure_ascii=False) + "\n")
+    (profile_dir / "decision-profile.md").write_text(
+        render_decision_profile_md(summary, updated, score_info), encoding="utf-8"
+    )
+    print("Domain correction saved to edits.jsonl. It will be reapplied on rebuild and used as a hint for similar questions.")
     return 0
 
 
@@ -2713,11 +2965,361 @@ def cmd_predict(root: Path, kind: str, product_type: str, options_str: str, reco
     return 0
 
 
+
+
+# ---------------------------------------------------------------------------
+# Domain floor skills and cold-start references
+# ---------------------------------------------------------------------------
+
+SKILLS_DIR_REL = ".loops-with-receipts/skills"
+REFERENCES_NAME = "references.jsonl"
+LOCAL_PICKS_NAME = "local-picks.jsonl"
+COLD_START_MIN_DECISIONS = 30
+STRONG_PICKS_FOR_SKILL = 3
+REFERENCE_SOURCES = ("reference", "own-work", "stated")
+
+
+def skills_dir(root: Path) -> Path:
+    return root / SKILLS_DIR_REL
+
+
+def _active_picks(decisions: list) -> list:
+    out = []
+    for d in decisions:
+        if d.get("superseded_by"):
+            continue
+        if d.get("source") in REFERENCE_SOURCES:
+            continue
+        if d.get("picked") in (None, ""):
+            continue
+        out.append(d)
+    return out
+
+
+def load_references(profile_dir: Path) -> list:
+    path = profile_dir / REFERENCES_NAME
+    if not path.is_file():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rows.append(json.loads(line))
+        except Exception:
+            pass
+    return rows
+
+
+def load_local_picks(profile_dir: Path) -> list:
+    path = profile_dir / LOCAL_PICKS_NAME
+    if not path.is_file():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rows.append(json.loads(line))
+        except Exception:
+            pass
+    return rows
+
+
+def merge_local_picks(decisions: list, picks: list) -> list:
+    """This-or-that picks are real picks. They are stored apart so a rebuild keeps them."""
+    by_id = {d.get("id"): d for d in decisions}
+    for p in picks:
+        if p.get("id") and p["id"] not in by_id:
+            decisions.append(p)
+            by_id[p["id"]] = p
+    return decisions
+
+
+def domain_pick_counts(decisions: list) -> dict:
+    counts = Counter()
+    for d in _active_picks(decisions):
+        counts[d.get("domain") or "Other"] += 1
+    return dict(counts)
+
+
+def _domain_score_label(score_info: dict, domain: str) -> tuple:
+    """Return (label, detail). Proven only if the domain beats baseline by 10+ points on 30+ held-out picks."""
+    by_domain = (score_info or {}).get("by_domain") or {}
+    info = by_domain.get(domain) or {}
+    held = info.get("held_out_count", 0)
+    if info.get("status") == "not_enough_evidence" or held < MIN_HELD_OUT_DEFAULT:
+        return "draft, not yet proven", "held-out picks: %s (need %s)" % (held, MIN_HELD_OUT_DEFAULT)
+    pred = info.get("predictor_accuracy")
+    base = info.get("baseline_accuracy")
+    if pred is None or base is None:
+        return "draft, not yet proven", "held-out score unavailable"
+    gain = (pred - base) * 100
+    detail = "held-out %.1f%% vs baseline %.1f%% (%s picks, gain %.1f points)" % (
+        pred * 100, base * 100, held, gain
+    )
+    if gain >= TARGET_GAIN_PP and held >= MIN_HELD_OUT_DEFAULT:
+        return "proven", detail
+    return "draft, not yet proven", detail
+
+
+def draft_floor_skill(domain: str, decisions: list, references: list, score_info: dict) -> str:
+    picks = [d for d in _active_picks(decisions) if (d.get("domain") or "Other") == domain]
+    dates = sorted(str(d.get("date") or "")[:10] for d in picks if d.get("date"))
+    refs = [r for r in references if (r.get("domain") or "") == domain]
+    ref_counts = Counter(r.get("source") for r in refs)
+    label, detail = _domain_score_label(score_info, domain)
+    slug = domain.lower().replace(" ", "-")
+    name = slug + "-floor"
+    date_span = "none"
+    if dates:
+        date_span = dates[0] if dates[0] == dates[-1] else dates[0] + " to " + dates[-1]
+    lines = [
+        "---",
+        "name: " + name,
+        "description: Load when working on " + domain + " choices, to start from this user's recorded picks. Status: " + label + ".",
+        "---",
+        "",
+        "# " + domain + " floor",
+        "",
+        "Status: " + label + ".",
+        "",
+        "## In one screen",
+        "",
+        "- Start from the " + str(len(picks)) + " recorded " + domain + " pick(s).",
+        "- Prefer options that match those picks. Say when you depart from them.",
+        "",
+        "## Avoid",
+        "",
+        "- Do not treat a single pick as a rule.",
+        "- Do not invent preferences that are not in the recorded picks or reference signals.",
+        "",
+        "## Starting defaults",
+        "",
+        "- Use the most common recorded pick in this domain as a starting default, not a rigid rule.",
+        "- Push past these when the work calls for it, and say what you changed.",
+        "",
+        "## How to present options",
+        "",
+        "- Show a small numbered set of genuinely different options.",
+        "- Include a recommendation, and say which parts could be combined.",
+        "",
+        "## Still open",
+        "",
+        "- Anything with fewer than 3 matching picks stays open.",
+        "",
+        "## Evidence",
+        "",
+        "- Recorded picks: " + str(len(picks)) + ".",
+        "- Dates: " + date_span + ".",
+        "- Reference signals (not counted as picks): reference " + str(ref_counts.get("reference", 0))
+        + ", own-work " + str(ref_counts.get("own-work", 0))
+        + ", stated " + str(ref_counts.get("stated", 0)) + ".",
+        "- Held-out: " + detail + ".",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def skill_repo_status(repo: Path) -> str:
+    """Return private, public, or unknown. Offline: a git repo with a remote cannot be confirmed private."""
+    if repo is None:
+        return "unknown"
+    repo = Path(repo)
+    if not repo.exists():
+        return "unknown"
+    git_dir = repo / ".git"
+    if not git_dir.exists():
+        # A plain local folder with no git remote is local storage, not a public repo.
+        return "private"
+    try:
+        remotes = subprocess.run(
+            ["git", "-C", str(repo), "remote"],
+            capture_output=True, text=True, check=False,
+        )
+    except Exception:
+        return "unknown"
+    if remotes.returncode != 0:
+        return "unknown"
+    names = [n for n in remotes.stdout.splitlines() if n.strip()]
+    if not names:
+        return "private"
+    # Visibility of a remote cannot be confirmed without a network call.
+    return "unknown"
+
+
+def cmd_skills_draft(root: Path, domain: str, skill_repo: str, yes: bool) -> int:
+    profile_dir = root / PROFILE_DIR_REL
+    decisions = load_existing_decisions(profile_dir)
+    if not decisions and not load_references(profile_dir):
+        print("No decision profile found. Run build first, or add cold-start references.")
+        return 1
+    references = load_references(profile_dir)
+    counts = domain_pick_counts(decisions)
+    score_info = score_held_out(decisions) if decisions else {}
+    domains = [domain] if domain else sorted(counts, key=lambda k: (-counts[k], k))
+    offered = []
+    for dom in domains:
+        n = counts.get(dom, 0)
+        ref_n = sum(1 for r in references if r.get("domain") == dom)
+        if n < STRONG_PICKS_FOR_SKILL and ref_n < STRONG_PICKS_FOR_SKILL:
+            print(dom + ": fewer than 3 strong picks (" + str(n) + "). No skill offered.")
+            continue
+        text = draft_floor_skill(dom, decisions, references, score_info)
+        label, detail = _domain_score_label(score_info, dom)
+        print("Draft skill for " + dom + " (" + label + "; " + detail + "):")
+        print(text)
+        offered.append((dom, text))
+    if not offered:
+        print("No domain has at least 3 strong picks.")
+        return 0
+    if not yes:
+        print("Preview only. Nothing was saved. Re-run with --yes to save.")
+        return 0
+
+    if skill_repo:
+        dest_root = Path(skill_repo).expanduser()
+        status = skill_repo_status(dest_root)
+        if status != "private":
+            print("Refused: the skill repo is public or its visibility cannot be confirmed. Nothing was saved.")
+            return 3
+        dest_root.mkdir(parents=True, exist_ok=True)
+    else:
+        dest_root = skills_dir(root)
+        dest_root.mkdir(parents=True, exist_ok=True)
+        print("No skill repo given. Saving to the local skills folder.")
+
+    for dom, text in offered:
+        slug = dom.lower().replace(" ", "-") + "-floor"
+        folder = dest_root / slug
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "SKILL.md").write_text(text, encoding="utf-8")
+        print("Saved " + str(folder / "SKILL.md"))
+    print("Link commands (not run):")
+    for dom, _text in offered:
+        slug = dom.lower().replace(" ", "-") + "-floor"
+        src = dest_root / slug
+        print("  Claude Code: ln -s " + str(src) + " ~/.claude/skills/" + slug)
+        print("  Cursor: check Cursor docs for the skills folder, then link " + str(src))
+        print("  Codex: check Codex docs for the skills folder, then link " + str(src))
+    return 0
+
+
+def cmd_cold_start(root: Path) -> int:
+    profile_dir = root / PROFILE_DIR_REL
+    decisions = load_existing_decisions(profile_dir)
+    n = len(_active_picks(decisions))
+    counts = domain_pick_counts(decisions)
+    thin = [d for d, c in sorted(counts.items()) if c < STRONG_PICKS_FOR_SKILL]
+    print("Recorded decisions: " + str(n))
+    if n < COLD_START_MIN_DECISIONS:
+        print("Fewer than about 30 decisions. Ask for reference material.")
+    elif thin:
+        print("Some domains are thin. Ask for reference material for those domains.")
+    else:
+        print("History is enough to draft from recorded picks. References are optional.")
+    if thin:
+        print("Thin domains: " + ", ".join(thin))
+    print("Ask for:")
+    print("- a tasteboard or mood board")
+    print("- links or screenshots of work they like")
+    print("- their own work they are proud of, such as repos, sites, app screens, or writing")
+    print("- names or products they admire")
+    print("- short this-or-that picks")
+    print("Reference signals stay separate from real picks and never count toward held-out accuracy.")
+    print("Reading a URL is opt-in and shown in a preview first. Images are described locally. Nothing is uploaded.")
+    return 0
+
+
+def cmd_reference_add(root: Path, source: str, domain: str, text: str, url: str, yes: bool) -> int:
+    if source not in REFERENCE_SOURCES:
+        print("Source must be reference, own-work, or stated.")
+        return 2
+    if not text and not url:
+        print("Provide --text or --url.")
+        return 2
+    if url:
+        print("URL preview (not fetched): " + url)
+        if not yes:
+            print("Reading a URL is opt-in. Nothing was read or saved. Re-run with --yes to record this URL as a reference.")
+            return 0
+        print("URL recorded as a reference note. The page was not fetched and nothing was uploaded.")
+    profile_dir = root / PROFILE_DIR_REL
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    domains = load_domains(root)
+    names = {}
+    for d in domains:
+        names[d["id"].lower()] = d["name"]
+        names[d["name"].lower()] = d["name"]
+    canon = names.get((domain or "").lower(), domain or "Other")
+    clean, _tags = redact_text(text or "")
+    record = {
+        "source": source,
+        "domain": canon,
+        "text": clean,
+        "url": url or None,
+        "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        "counts_toward_score": False,
+    }
+    with (profile_dir / REFERENCES_NAME).open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    print("Reference signal saved separately from real picks.")
+    return 0
+
+
+def cmd_this_or_that(root: Path, question: str, option_a: str, option_b: str, pick: str, domain: str) -> int:
+    if not question or not option_a or not option_b or pick not in ("a", "b", "A", "B"):
+        print("Provide --question, --option-a, --option-b, and --pick a|b.")
+        return 2
+    profile_dir = root / PROFILE_DIR_REL
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    chosen = option_a if pick.lower() == "a" else option_b
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    did = "tot-" + hashlib.sha256((question + "|" + option_a + "|" + option_b + "|" + chosen + "|" + now).encode()).hexdigest()[:12]
+    record = {
+        "id": did,
+        "date": now,
+        "source": "this-or-that",
+        "kind": "other",
+        "product_type": "general",
+        "question": question,
+        "options": [option_a, option_b],
+        "recommended": None,
+        "picked": chosen,
+        "pick_text": None,
+        "confidence": "high",
+        "superseded_by": None,
+    }
+    if domain:
+        record["row_type"] = None
+    with (profile_dir / LOCAL_PICKS_NAME).open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    existing = load_existing_decisions(profile_dir)
+    merged = merge_local_picks(list(existing), [record])
+    edits = load_edits(profile_dir)
+    merged, custom_prefs = apply_edits(merged, edits)
+    tag_decision_domains(merged, load_domains(root), edits)
+    if domain:
+        names = domain_names(root)
+        canon = names.get(domain.lower())
+        if canon:
+            for d in merged:
+                if d.get("id") == did:
+                    d["domain"] = canon
+    with (profile_dir / "decisions.jsonl").open("w", encoding="utf-8") as f:
+        for d in merged:
+            f.write(json.dumps(d, ensure_ascii=False) + "\n")
+    print("This-or-that pick saved as a real decision: " + did)
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Local decision profile for Loops with Receipts.")
     parser.add_argument(
         "command",
-        choices=["preview", "build", "refresh", "show", "edit", "delete", "score", "predict", "prompts", "prompts-show", "domains"],
+        choices=["preview", "build", "refresh", "show", "edit", "retag", "delete", "score", "predict", "prompts", "prompts-show", "domains", "skills-draft", "cold-start", "reference-add", "this-or-that"],
     )
     parser.add_argument("--project", default=".")
     parser.add_argument("--yes", action="store_true")
@@ -2738,10 +3340,18 @@ def main(argv=None) -> int:
     parser.add_argument("--product-type", default="general")
     parser.add_argument("--options", default="")
     parser.add_argument("--recommended", default=None)
-    parser.add_argument("--domain", default=None, help="Domain for predict, prompts-show, or prompts output.")
+    parser.add_argument("--domain", default=None, help="Domain for predict, prompts-show, prompts output, or retag.")
+    parser.add_argument("--secondary", default=None, help="Comma-separated secondary domains for retag.")
     parser.add_argument("--prompts-path", action="append", default=[], help="Prompt library file or folder to index (repeatable).")
     parser.add_argument("--no-sessions", action="store_true", help="Index saved prompt files only, not session history.")
     parser.add_argument("--text", default=None, help="Classify this text by domain (domains command).")
+    parser.add_argument("--skill-repo", default=None, help="Private skill repo or local folder for saved floor skills.")
+    parser.add_argument("--source", default=None, help="Reference source: reference, own-work, or stated.")
+    parser.add_argument("--url", default=None, help="Optional reference URL. Shown in a preview and not fetched.")
+    parser.add_argument("--question", default=None)
+    parser.add_argument("--option-a", default=None)
+    parser.add_argument("--option-b", default=None)
+    parser.add_argument("--pick", default=None, help="This-or-that pick: a or b.")
 
     args = parser.parse_args(argv)
     root = Path(args.project).resolve()
@@ -2765,6 +3375,8 @@ def main(argv=None) -> int:
         pk = args.set_preference[0] if args.set_preference else None
         pt = args.set_preference[1] if args.set_preference else None
         return cmd_edit(root, args.decision_id, args.picked, args.kind, args.drop_decision, pk, pt)
+    if args.command == "retag":
+        return cmd_retag(root, args.decision_id, args.domain, args.secondary)
     if args.command == "delete":
         return cmd_delete(root, args.yes)
     if args.command == "score":
@@ -2775,6 +3387,14 @@ def main(argv=None) -> int:
         return cmd_prompts_show(root, args.domain)
     if args.command == "domains":
         return cmd_domains(root, args.text)
+    if args.command == "skills-draft":
+        return cmd_skills_draft(root, args.domain, args.skill_repo, args.yes)
+    if args.command == "cold-start":
+        return cmd_cold_start(root)
+    if args.command == "reference-add":
+        return cmd_reference_add(root, args.source, args.domain, args.text, args.url, args.yes)
+    if args.command == "this-or-that":
+        return cmd_this_or_that(root, args.question, args.option_a, args.option_b, args.pick, args.domain)
     if args.command == "predict":
         return cmd_predict(root, args.kind or "other", args.product_type, args.options, args.recommended, domain=args.domain)
     return 1
