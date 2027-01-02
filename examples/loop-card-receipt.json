@@ -1,0 +1,57 @@
+{
+  "schema_version": "0.4.0",
+  "type": "receipt",
+  "id": "receipt-sample-measure-first",
+  "loop": {
+    "id": "loop-sample-measure-first",
+    "name": "Measure First (made-up sample)",
+    "cadence": null
+  },
+  "run": {
+    "id": null,
+    "date": "2027-01-02",
+    "timezone": null
+  },
+  "finding": "Made-up sample. Startup time went from 10.0 s to 9.0 s. The gain is under 20%.",
+  "status": {
+    "state": "passed",
+    "label": "Measured before and after"
+  },
+  "checks": [
+    {
+      "id": "check-1",
+      "name": "Before and after measured in the same batch",
+      "status": "passed",
+      "evidence_ids": [
+        "evidence-1"
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "id": "evidence-1",
+      "type": "real-check",
+      "description": "Made-up sample timing of the unchanged control and both versions."
+    }
+  ],
+  "privacy": {
+    "visibility": "private",
+    "redacted_fields": []
+  },
+  "stop_reason": "Second measurement and record written.",
+  "checker": {
+    "who": "reviewer agent",
+    "model": "a different model from the builder",
+    "independent": true
+  },
+  "control": {
+    "description": "Unchanged setup, run in the same batch.",
+    "result": "10.1 s (made-up sample)"
+  },
+  "live": {
+    "merged": false,
+    "confirmed_live": false,
+    "checked_on": null,
+    "note": "Draft only. Not merged, so not live."
+  }
+}

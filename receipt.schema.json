@@ -1,12 +1,16 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:loops-with-receipts:receipt:0.3.0",
+  "$id": "urn:loops-with-receipts:receipt:0.4.0",
   "title": "Loops with Receipts receipt",
   "description": "One receipt for a loop run. Follow-ups, loop definitions and card display settings are separate records defined in $defs. Overview grouping: pending items and unresolved failed checks appear under Needs your review; later resolved checks appear under Resolved.",
   "type": "object",
   "properties": {
     "schema_version": {
-      "const": "0.3.0"
+      "enum": [
+        "0.3.0",
+        "0.4.0"
+      ],
+      "description": "0.3.0 or 0.4.0. Version 0.4.0 adds the optional stop_reason, checker, control and live fields. Records written as 0.3.0 stay valid."
     },
     "id": {
       "type": "string",
@@ -74,6 +78,93 @@
     "timeline_title": {
       "type": "string",
       "minLength": 1
+    },
+    "stop_reason": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Why the loop stopped, for example: target reached, 2 rounds with no gain, or a person is needed. Optional."
+    },
+    "checker": {
+      "type": "object",
+      "description": "The second checker. Optional.",
+      "properties": {
+        "who": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Who checked, as a role or agent name."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The model the checker ran on."
+        },
+        "independent": {
+          "type": "boolean",
+          "description": "True when the checker did not build the change and ran on a different model from the builder."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "independent"
+      ],
+      "additionalProperties": false
+    },
+    "control": {
+      "type": "object",
+      "description": "The unchanged control that before and after were compared against, run in the same batch. Optional.",
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "result": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the control measured, as text."
+        }
+      },
+      "required": [
+        "description"
+      ],
+      "additionalProperties": false
+    },
+    "live": {
+      "type": "object",
+      "description": "Whether the change is merged and confirmed live. A draft change is not done. Optional.",
+      "properties": {
+        "merged": {
+          "type": "boolean"
+        },
+        "confirmed_live": {
+          "type": "boolean",
+          "description": "True only when a check after merge showed the change live."
+        },
+        "checked_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "format": "date",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "merged",
+        "confirmed_live"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

@@ -65,6 +65,10 @@ Every weekday, compare each of my live sites with the main branch of its repo an
 
 Run your own: pick one of these prompts, schedule it with your agent, and add a [receipt](#ask-your-agent-for-a-receipt) after each run.
 
+## Loop cards
+
+Before a loop runs, fill in a [loop card](LOOP-CARD.md): a target as a number, the proof fixed in advance, a stop rule, a second checker on a different model, and a quiet rule. Eight ready-made loops are in [loop-cards/](loop-cards/), and [LOOP-RULES.md](LOOP-RULES.md) lists the rules every loop follows. Check a card locally with `python3 scripts/lint_loop_cards.py`.
+
 ## What you get in 30 seconds
 
 Agent Work Receipts is a free kit, formerly titled Claude Starter Kit, that collects my public tools for setting up AI agents and checking their work.
