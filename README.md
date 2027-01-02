@@ -1,45 +1,135 @@
-# Claude Starter Kit
+# Agent Work Receipts
 
-[![License: CC BY-SA 4.0](https://img.shields.io/badge/License-CC%20BY--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/)
-[![GitHub stars](https://img.shields.io/github/stars/sunnypatneedi/claude-starter-kit?style=social)](https://github.com/sunnypatneedi/claude-starter-kit)
-<img width="2080" height="1326" alt="ClaudeStarterKit" src="https://github.com/user-attachments/assets/a33ca8e7-ed0e-424b-b685-f627b98cf62b" />
-<video src="https://github.com/user-attachments/assets/705371ef-7442-49e7-b27d-35b0e939aa8b" controls="controls" style="max-width: 730px;">
-</video>
+**Done, with proof.**
 
+I help people building with AI agents ship work they can trust. I led engineering teams at Apple Maps, where I set evaluation thresholds for predicted business hours, and for two years I have built AI products solo with agents.
 
-**Your AI assistant team, ready to go.**
+## What you get in 30 seconds
 
-Get 70+ ready-to-use helpers for productivity, business, and coding in Claude Code and Claude Cowork. Just install and start asking for help.
+Agent Work Receipts is a free kit, formerly titled Claude Starter Kit, that collects my public tools for setting up AI agents and checking their work.
 
-## 60-Second Setup
+- Agents, skills, and hooks for Claude Code and Claude Cowork, covering engineering, business, and personal work.
+- Skills for writing evaluations, reviewing code, and checking security.
+- Links to my companion repos for scoring agent sessions, setting boundaries for assistants, protecting AI pipelines, and helping people learn.
 
-### For Claude Code (CLI)
+## Quick start
 
-**Option 1: Plugin Marketplace (Recommended)**
+1. In Claude Code, add this repo from the plugin marketplace:
 
-```bash
-/plugin marketplace add sunnypatneedi/claude-starter-kit
+   ```bash
+   /plugin marketplace add sunnypatneedi/claude-starter-kit
+   ```
+
+2. Before your agent does the work, ask Claude to define the checks with [ai-evaluation](skills/engineering/ai-evaluation/SKILL.md):
+
+   > Use ai-evaluation to write test cases for this task. Tell me what a wrong answer would cost and what evidence shows the task is done.
+
+3. When the agent finishes, run the tests and compare its output with those checks. For code changes, try [code-review](skills/engineering/code-review/SKILL.md) and [pr-checklist](skills/engineering/pr-checklist/SKILL.md).
+
+The [Quick Start Guide](QUICKSTART.md) covers setup, and [verify-install.sh](verify-install.sh) checks your installation. Each companion repo below has its own installation instructions.
+
+## Check whether an agent is done
+
+| Resource | Use it to |
+| --- | --- |
+| [ai-evaluation](skills/engineering/ai-evaluation/SKILL.md) | Design test cases, measure quality, and track regressions in AI products. |
+| [code-review](skills/engineering/code-review/SKILL.md) | Review code changes. |
+| [pr-checklist](skills/engineering/pr-checklist/SKILL.md) | Generate a pull request checklist from the changes. |
+| [testing-strategies](skills/engineering/testing-strategies/SKILL.md) | Plan tests for a project. |
+| [security-review](skills/engineering/security-review/SKILL.md) | Review code for security problems. |
+| [sessionstellar-js](https://github.com/sunnypatneedi/sessionstellar-js) | Parse agent session transcripts and score orchestration quality, including task success, retries, latency, and cost. |
+| [session-reconstruct](https://github.com/sunnypatneedi/skills/tree/main/session-reconstruct), in [skills](https://github.com/sunnypatneedi/skills) | Look back at an earlier agent session. |
+
+At Apple Maps, I set evaluation thresholds for predicted business hours. For an agent task, start the same way: decide what a wrong answer costs, then decide how much evidence you need before accepting the result.
+
+## Ask your agent for a receipt
+
+Paste the format below into your request and ask the agent to save a receipt when it finishes. Record the real outcome in "What happened later" once you know it, and give the receipt to the agent before a similar task so it can use what you learned.
+
+**Receipt format**
+
+```text
+Task: [what you asked the agent to do]
+Result: [what the agent delivered]
+Status: [checks passed, or what still needs work]
+Evidence type: [real check passed / grader or rubric scored it / person reviewed it]
+Evidence: [the tests or commands you ran, the rubric and score, or the reviewer's findings]
+What happened later: [fill in when you know the real outcome]
 ```
 
-This installs all agents, skills, hooks, and MCP configurations directly into your `.claude/` directory.
+Choose a single evidence type for each receipt: real check passed means you ran tests or commands and they passed; grader or rubric scored it means the work was scored against a set of criteria; person reviewed it means someone read or tried the work. If you used more than one kind of evidence, write a separate receipt for each.
 
-**Option 2: Use as Template**
+**Example receipt (made-up sample, including any numbers)**
 
-1. Click **"Use this template"** button above
-2. Clone your new repo and open it in Claude Code
-3. Start asking Claude for help!
+```text
+Task: Fix the signup form so it rejects an empty email address
+Result: The form shows an error when the email address is empty
+Status: checks passed
+Evidence type: real check passed
+Evidence: Ran the signup form tests, and all 8 passed (sample number)
+What happened later: People still submitted the form with only spaces in the email field, so the next task added a check for that (sample outcome)
+```
 
-Claude automatically uses the helpers in this kit.
+## Set limits on what an agent can do
 
-**Option 3: Install Script**
+| Resource | Use it to |
+| --- | --- |
+| [ethics.md](https://github.com/sunnypatneedi/ethics.md) | Adapt boundaries for AI assistants and run scenario checks. This is an initial draft policy. |
+| [spear](https://github.com/sunnypatneedi/spear) | Check what an AI system reads, says, and does, with defenses against prompt injection and controls on tool use. |
+
+## Build solo with agents
+
+| Resource | Use it to |
+| --- | --- |
+| [AgentTeamSetup](https://github.com/sunnypatneedi/AgentTeamSetup) | Use one prompt to have an assistant interview you and propose a small team of agents. It follows draft-by-default rules, and nothing is created until you review and approve the proposed team. |
+| [4n1d](https://github.com/sunnypatneedi/skills/tree/main/4n1d) | Sort a roadmap into NOW, NEXT, NOT-YET, NEVER, and DONE. |
+| [claudemd-improve](https://github.com/sunnypatneedi/skills/tree/main/claudemd-improve) | Audit and maintain your CLAUDE.md instructions. |
+| [setup-audit](https://github.com/sunnypatneedi/skills/tree/main/setup-audit) | Find what makes an agent setup slow or oversized. |
+| [skill-improver](skills/general/skill-improver/SKILL.md) | Review saved feedback and update your skills. See the [Self-Improving Skills Guide](docs/SELF-IMPROVING-SKILLS.md). |
+| [Build With Sunny](https://sunnypatneedi.com/buildwithsunny) | Check a rough prompt or project idea against five principles. Free skills and a written lesson are available there. |
+
+## Help kids learn with AI
+
+These resources are for parents who want to help their kids learn. Try each one yourself before sharing it with a child.
+
+| Resource | Use it to |
+| --- | --- |
+| [wiki-this](https://github.com/sunnypatneedi/wiki-this) | Build a local wiki of articles, guides, and a glossary from folders or repos you choose. |
+| [learning-coach](skills/personal/learning-coach/SKILL.md) | Plan practice with active recall, spaced repetition, and deliberate practice. |
+| [learning-plan](skills/personal/learning-plan/SKILL.md) | Create a structured plan for learning a skill or topic. |
+| [ombs](https://github.com/sunnypatneedi/ombs) | Read my draft standard for recognizing a learner's own work in making and building. It is a draft shared for community review. |
+
+## Talk with me
+
+Tell me about an AI workflow your team uses and what you need to see before trusting it. I'll run the conversation myself.
+
+[Message me on X](https://x.com/sunnypatneedi)
+
+## Everything in this starter kit
+
+| Category | Agents | Skills |
+| --- | --- | --- |
+| Personal | [5 agents](agents/personal) | [9 skills](skills/personal) |
+| Business | [10 agents](agents/business) | [13 skills](skills/business) |
+| Engineering | [14 agents](agents/engineering) | [18 skills](skills/engineering) |
+| General | | [2 skills](skills/general) |
+
+See the [full skills index](skills/README.md). You can ask Claude in plain language, for example "Review my code" or "Help me plan my week."
+
+## Other ways to install and customize
+
+<details>
+<summary><strong>Templates, install script, and Claude Cowork</strong></summary>
+
+**Use as a template:** click **"Use this template"** on this repository, clone your new repo, and open it in Claude Code.
+
+**Install script:**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sunnypatneedi/claude-starter-kit/main/install.sh | bash
 ```
 
-### For Claude Cowork (Desktop App)
-
-Use the same installation as Claude Code above:
+**Claude Cowork:**
 
 ```bash
 git clone https://github.com/sunnypatneedi/claude-starter-kit.git
@@ -47,192 +137,34 @@ cd claude-starter-kit
 ./install.sh
 ```
 
-Cowork reads from the same `.claude/` directory as Code. The only difference is how you invoke skills:
-- **Code:** `/skill-name` (slash commands)
-- **Cowork:** "Use the skill-name skill" (natural language)
-
-**Note:** Skills work identically in both. Agents work differently - see [Cowork vs Code Guide](docs/COWORK-VS-CODE.md) for details.
-
----
-
-## What Can You Do?
-
-Just talk naturally. Ask Claude to help with anything:
-
-| You say... | Claude helps you... |
-|------------|---------------------|
-| "Help me plan my week" | Create a structured weekly plan with priorities |
-| "I need to write better" | Coach you on clarity, structure, and style |
-| "Review my code" | Run a thorough code review checklist |
-| "Help me prep for an interview" | Practice questions and improve your answers |
-| "Debug this error" | Systematically find and fix the problem |
-| "Plan my content calendar" | Strategize and schedule your content |
-| "Create a sales playbook" | Build structured sales processes and templates |
-| "Optimize performance" | Find bottlenecks and improve speed |
-
-**No commands to memorize.** Just describe what you need.
-
----
-
-## What's Inside
-
-Think of these as different "hats" Claude can wear:
-
-| Category | Agents | Skills | Examples |
-|----------|--------|--------|----------|
-| **Personal** | 5 | 9 | Productivity coach, GTD expert, journaling guide, writing coach, learning coach, habit architect |
-| **Business** | 10 | 13 | Sales strategist, growth expert, PMF measurement, retention optimization, copywriter, marketing strategist |
-| **Engineering** | 14 | 18 | Code reviewer, debugger, security reviewer, software architect, performance optimizer, DevOps engineer, AI evaluator |
-
-**Total: 29 agents + 41 skills**
-
-Claude picks the right helper based on your question.
-
----
-
-## Quick Commands (Optional)
-
-You can also use shortcuts:
-
-```
-/daily-plan         → Plan your day
-/weekly-review      → Reflect and plan ahead
-/code-review        → Review code changes
-/product-market-fit → Measure PMF with proven frameworks
-/sales-playbook     → Build sales processes
-/systems-decompose  → Design system architecture
-```
-
-But you don't need to memorize these. Just ask naturally.
-
----
-
-## Self-Improving Skills
-
-Skills in this kit **get better with use**. Here's how:
-
-1. **Use a skill** → `/product-market-fit`, `/code-review`, etc.
-2. **End session** → Claude might ask: "Did that miss anything for your context?"
-3. **Quick feedback** → "Yes, B2B benchmarks were too high"
-4. **Stored locally** → `.claude/feedback/retro-[timestamp].md`
-5. **Review patterns** → Use `/skill-improver` weekly/monthly
-6. **Update skills** → Add B2B-specific guidance, better benchmarks
-7. **Everyone benefits** → Next user gets improved version
-
-**Example:** 4 users report "Sean Ellis 40% threshold too high for B2B" → Skill updated with context-specific thresholds (B2C: 40%, B2B: 35%, Enterprise: 30%) → Problem solved for everyone.
-
-**Your feedback improves skills for the entire community.**
-
-See [Self-Improving Skills Guide](docs/SELF-IMPROVING-SKILLS.md) for details.
-
----
-
-## Customize for Your Project
-
-Edit `CLAUDE.md` to add project-specific instructions:
-
-```markdown
-# My Project
-
-**Stack**: React + Node.js
-**Test command**: npm test
-**Important**: Always use TypeScript
-```
-
-Claude will follow these instructions in every conversation.
-
----
-
-<details>
-<summary><strong>Advanced: Add your own helpers</strong></summary>
-
-### Create a custom agent
-
-Add a file to `agents/your-category/`:
-
-```markdown
----
-name: my-helper
-description: What this helper does
----
-
-You are an expert at...
-[Instructions for Claude]
-```
-
-### Connect external tools (MCP)
-
-Edit the MCP config to connect GitHub, Slack, databases, etc. See the `mcp/` folder for templates.
+In Claude Code, run skills with slash commands such as `/code-review`. In Cowork, say "Use the skill-name skill." See the [Cowork and Code Guide](docs/COWORK-VS-CODE.md) for how agents differ between the two.
 
 </details>
 
 <details>
-<summary><strong>Technical details</strong></summary>
+<summary><strong>Customize for your project</strong></summary>
 
-### How it works
+Edit [CLAUDE.md](CLAUDE.md) to add your stack, test command, and project rules.
 
-- **Agents** = Instruction sets for specific domains
-- **Skills** = Step-by-step workflows (`/command` syntax)
-- **Hooks** = Automatic checks before/after actions
-
-### Structure
-
-```
-agents/       → Domain expertise (personal, business, engineering)
-skills/       → Task workflows
-hooks/        → Automated checks (security, quality)
-mcp/          → External tool configs
-CLAUDE.md     → Your project instructions
-```
+- **Agents:** instruction sets for specific domains. Add your own as `agents/your-category/my-helper.md` with a `name` and `description` at the top.
+- **Skills:** step-by-step workflows. They live in [skills/](skills/).
+- **Hooks:** automatic checks before or after actions. See [hooks/](hooks/).
+- **MCP:** external tool connections. See [mcp/](mcp/) for templates.
 
 </details>
 
----
+## Further reading
 
-## Learn More
-
-### Documentation
-- **[Quick Start Guide](QUICKSTART.md)** - Get started in 5 minutes
-- **[Contributing Guide](CONTRIBUTING.md)** - Add your own agents, skills, hooks
-- **[Installation Verification](verify-install.sh)** - Verify your setup
-
-### Resources
-- [Claude Code Documentation](https://docs.anthropic.com/claude-code)
-- [Agent Skills Format](https://github.com/anthropics/skills)
-- [MCP Protocol](https://modelcontextprotocol.io)
-
-### Community
-- [GitHub Issues](https://github.com/sunnypatneedi/claude-starter-kit/issues)
-- [GitHub Discussions](https://github.com/sunnypatneedi/claude-starter-kit/discussions)
-
----
+Naman Goyal, [After the verifier](https://namangoyal.com/after-the-verifier/).
 
 ## Contributing
 
-1. Fork this repository
-2. Add your agents/skills/hooks
-3. Submit a pull request
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
----
+Fork this repository, add your agents, skills, or hooks, and submit a pull request. See the [Contributing Guide](CONTRIBUTING.md). Report bugs or suggestions in [GitHub Issues](https://github.com/sunnypatneedi/claude-starter-kit/issues).
 
 ## License
 
-This work is licensed under **CC-BY-SA-4.0** (Creative Commons Attribution-ShareAlike 4.0 International).
+This repository is licensed under **CC-BY-SA-4.0** (Creative Commons Attribution-ShareAlike 4.0 International). You can use, modify, and share it for personal or commercial purposes if you give credit and share derivatives under the same license. Each companion repository has its own license.
 
-**What this means:**
-- ✅ **Free to use** - Personal and commercial use
-- ✅ **Free to modify** - Customize agents, skills, hooks
-- ✅ **Free to share** - Distribute to others
-- ⚠️ **Must attribute** - Credit original authors
-- ⚠️ **Must share-alike** - Derivatives must use same license
-
-**Why CC-BY-SA-4.0?**
-This ensures improvements flow back to the community and knowledge remains open and accessible. Perfect for educational content, templates, and instructional materials.
-
-**Attribution:**
-When using or modifying this work, include:
 ```
 Based on Claude Starter Kit by Sunny Patneedi and Contributors
 https://github.com/sunnypatneedi/claude-starter-kit
