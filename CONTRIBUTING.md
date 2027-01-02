@@ -14,6 +14,7 @@ This means:
 
 ## Quick Links
 
+- [Principles](PRINCIPLES.md): fix root causes; push hot paths to hardware limits
 - [License Notice](#license-notice)
 - [Code of Conduct](#code-of-conduct)
 - [How to Contribute](#how-to-contribute)
