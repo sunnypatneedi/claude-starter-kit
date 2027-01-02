@@ -22,6 +22,8 @@ This means:
 - [Adding Hooks](#adding-hooks)
 - [Testing](#testing)
 - [Pull Request Process](#pull-request-process)
+- [Loop cards](LOOP-CARD.md): the five fields every loop fills in, and the lint
+- [Loop rules](LOOP-RULES.md): rules for proof, honesty, quiet and done
 
 ## Code of Conduct
 
