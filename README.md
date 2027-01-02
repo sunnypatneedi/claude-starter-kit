@@ -1,8 +1,69 @@
-# Agent Work Receipts
+# Loops with Receipts
 
 **Done, with proof.**
 
 I help people who build with AI agents ship work they can trust. Former Apple engineering lead, now two years building AI products solo with agents.
+
+Loops with Receipts is a free kit for building agent loops that run on their own schedule and save proof of what they found.
+The agents and skills in this repo, along with the hooks, are the parts you can use to build those loops.
+Start with one of the loops below and adapt it to your own product.
+
+## Loops with receipts
+
+I run these checks on a schedule across my products. Each loop saves what it found, compares it with earlier runs, and proposes fixes for me to review. The receipts below are from real runs.
+
+### Funnel mystery shopper
+
+This loop visits my websites like a new user would, to find where people get stuck before signing up or buying.
+
+- **When it runs:** Every Tuesday, on AskPuddle and Build With Sunny.
+- **What it checks:** Landing pages, onboarding, and links to signup or checkout, including on a phone-sized screen, plus browser errors and overall counts of where visitors leave.
+
+**Prompt to reuse**
+
+```text
+Every week, visit [site] in a browser as a logged-out mobile visitor and as a skeptical buyer. Check that the pages load, the main button is visible, and every signup or buy link goes somewhere useful. Compare what you find with [analytics] totals, without collecting personal data. Draft fixes for my review, and list anything you couldn't check.
+```
+
+- **Receipt, Dec 29, 2026:** The [AskPuddle](https://askpuddle.com) homepage promoted a paid plan whose page said "Opening soon," and the buy buttons on that page went nowhere.
+- **Evidence type:** real check (the browser check failed on those buttons)
+- **What happened later:** The same day, a draft change redirected the homepage button and those dead buttons to signup for a free trial. As of Jan 2, 2027, that change was still waiting for my review.
+
+### Search citation benchmark
+
+This loop checks whether people searching for help with a problem find links to my products.
+
+- **When it runs:** Every Thursday.
+- **What it checks:** A saved, versioned set of search questions, recording whether each product appears, where it ranks, and which other sites show up instead.
+
+**Prompt to reuse**
+
+```text
+Keep a saved list of questions that potential customers might search for about [product]. Every week, run those questions with [search or AI answer tools] and record whether [domain] is mentioned, whether it is linked, its position, and which sites appear instead. Suggest edits to my pages for the searches I'm missing, save the results, and tell me which tools you used.
+```
+
+- **Receipt, Dec 31, 2026:** In that day's benchmark, my products appeared in 1 of 40 scored web searches. That one result was AskPuddle, for a search that already included its name. The sites that came up instead often had comparison tables and structured data. This run covered web search results only.
+- **Evidence type:** grader or rubric scored it
+- **What happened later:** The Dec 31, 2026 morning brief reported the result to me. I have no recorded follow-up change as of Jan 2, 2027.
+
+### Portfolio scorecard and drift check
+
+This loop scores how ready each product is and flags merged changes that haven't reached the live site.
+
+- **When it runs:** Every weekday morning, as part of my morning brief.
+- **What it checks:** Onboarding, features, launch assets, search visibility, marketing, payments, analytics, repeat visits, and site health, plus a comparison between live files and the main branch.
+
+**Prompt to reuse**
+
+```text
+Every weekday, compare each of my live sites with the main branch of its repo and flag merged changes that aren't live. Score each product with [rubric], using only evidence you can verify, and mark unchecked items as unknown. Show me what changed since the last run and which decisions need me. Wait for my approval before publishing anything.
+```
+
+- **Receipt, Dec 28, 2026:** Several websites had a new site icon merged into their repos, but visitors still couldn't load it. On one of them, the live icon returned a "not found" error.
+- **Evidence type:** real check (failed on Dec 28 for that site; the Dec 29 recheck passed)
+- **What happened later:** That website was then republished to match its main branch. The Dec 29, 2026 check confirmed that its live icon and sitemap matched the repo.
+
+Run your own: pick one of these prompts, schedule it with your agent, and add a [receipt](#ask-your-agent-for-a-receipt) after each run.
 
 ## What you get in 30 seconds
 
