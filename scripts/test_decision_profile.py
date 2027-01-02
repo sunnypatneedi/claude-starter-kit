@@ -925,12 +925,14 @@ def test_skill_draft_and_public_repo_refusal(tmp: Path):
     subprocess.run(["git", "init", "-q", str(remote_repo)], check=True)
     subprocess.run(["git", "-C", str(remote_repo), "remote", "add", "origin", "https://example.com/skills.git"], check=True)
     p = run_py("decision_profile.py", "skills-draft", "--project", proj, "--domain", "Design", "--skill-repo", remote_repo, "--yes")
-    check("skill repo with a remote is refused", p.returncode == 3 and "Refused" in p.stdout, p.stdout + p.stderr)
+    check("skill repo with unknown visibility is refused without confirmation", p.returncode == 3 and "--confirm-private" in p.stdout, p.stdout + p.stderr)
     check("refused skill repo was not written", not (remote_repo / "design-floor" / "SKILL.md").exists())
 
     local_repo = tmp / "skill_repo_local"
     local_repo.mkdir()
     subprocess.run(["git", "init", "-q", str(local_repo)], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "config", "user.name", "Sample User"], check=True)
+    subprocess.run(["git", "-C", str(local_repo), "config", "user.email", "sample@example.com"], check=True)
     p = run_py("decision_profile.py", "skills-draft", "--project", proj, "--domain", "Design", "--skill-repo", local_repo, "--yes")
     check("local skill repo with no remote is accepted", p.returncode == 0 and (local_repo / "design-floor" / "SKILL.md").is_file(), p.stdout + p.stderr)
 
@@ -985,6 +987,153 @@ def test_revert_keeps_skills(tmp: Path):
     check("revert keeps saved skills", skill.is_file(), p_rev.stdout)
 
 
+def test_skill_repo_visibility_and_branches(tmp: Path):
+    import os
+    import shutil
+
+    proj = tmp / "proj_visibility"
+    proj.mkdir()
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    _write_profile_decisions(proj, _design_rows(3))
+
+    bindir = tmp / "visibility_stubs"
+    bindir.mkdir()
+    (bindir / "git").symlink_to(shutil.which("git"))
+    log = tmp / "visibility_calls.jsonl"
+    stub = (
+        "#!" + sys.executable + "\n"
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "with open(os.environ['STUB_LOG'], 'a') as f:\n"
+        "    f.write(json.dumps([Path(sys.argv[0]).name] + sys.argv[1:]) + '\\n')\n"
+        "state = os.environ.get('STUB_VISIBILITY', 'unknown')\n"
+        "if sys.argv[1:3] == ['auth', 'status']:\n"
+        "    sys.exit(1 if state == 'signed-out' else 0)\n"
+        "if state in ('unknown', 'offline', 'signed-out'):\n"
+        "    sys.exit(1)\n"
+        "print(json.dumps({'visibility': state.upper() if Path(sys.argv[0]).name == 'gh' else state}))\n"
+    )
+    for cli in ("gh", "glab"):
+        f = bindir / cli
+        f.write_text(stub, encoding="utf-8")
+        f.chmod(0o755)
+
+    def git(repo, *args, checked=True):
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=checked)
+
+    def make_repo(name, remote, initial=True):
+        repo = tmp / ("visibility_" + name)
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        git(repo, "config", "user.name", "Sample User")
+        git(repo, "config", "user.email", "sample@example.com")
+        git(repo, "config", "commit.gpgsign", "false")
+        if initial:
+            (repo / "README.md").write_text("Sample skill repo\n", encoding="utf-8")
+            git(repo, "add", "README.md")
+            git(repo, "commit", "-qm", "Initial")
+        if remote:
+            git(repo, "remote", "add", "origin", remote)
+        return repo
+
+    def run(repo, state="unknown", extra=(), path=None):
+        env = dict(os.environ)
+        env["PATH"] = str(path or bindir)
+        env["STUB_LOG"] = str(log)
+        env["STUB_VISIBILITY"] = state
+        return subprocess.run(
+            [sys.executable, str(SCRIPTS / "decision_profile.py"), "skills-draft",
+             "--project", str(proj), "--domain", "Design", "--skill-repo", str(repo),
+             "--yes", *extra],
+            capture_output=True, text=True, env=env,
+        )
+
+    github = "git@github.com:sample-owner/skills.git"
+    gitlab = "https://gitlab.com/sample-group/subgroup/skills.git"
+
+    def untouched(repo):
+        return (
+            not (repo / "design-floor" / "SKILL.md").exists()
+            and git(repo, "branch", "--show-current").stdout.strip() == "main"
+            and git(repo, "branch", "--list").stdout.count("\n") == 1
+        )
+
+    repo = make_repo("private", github)
+    before = git(repo, "rev-parse", "main").stdout.strip()
+    p = run(repo, "private")
+    branch = git(repo, "branch", "--show-current").stdout.strip()
+    check("private GitHub repo is allowed", p.returncode == 0 and (repo / "design-floor" / "SKILL.md").is_file(), p.stdout + p.stderr)
+    check("skill is committed on a new branch", branch.startswith("taste-skills-") and git(repo, "show", "--name-only", "--format=", "HEAD").stdout.strip() == "design-floor/SKILL.md", p.stdout + p.stderr)
+    check("original branch is unchanged", git(repo, "rev-parse", "main").stdout.strip() == before)
+    check("repo is clean after skill commit", git(repo, "status", "--porcelain").stdout == "")
+    check("push command is printed and nothing is pushed", ("push -u origin " + branch) in p.stdout and "Nothing was pushed." in p.stdout and git(repo, "branch", "-r").stdout == "", p.stdout)
+    calls = [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
+    check("GitHub visibility uses gh repo view", ["gh", "repo", "view", "github.com/sample-owner/skills", "--json", "visibility"] in calls, calls)
+
+    p = run(make_repo("internal", github), "internal")
+    check("internal GitHub repo is allowed", p.returncode == 0, p.stdout + p.stderr)
+
+    repo = make_repo("public", github)
+    p = run(repo, "public")
+    check("public repo is refused", p.returncode == 3 and "public" in p.stdout and untouched(repo), p.stdout + p.stderr)
+    p = run(repo, "public", ("--confirm-private", github))
+    check("confirmation cannot override a public repo", p.returncode == 3 and untouched(repo), p.stdout + p.stderr)
+
+    repo = make_repo("unknown", github)
+    p = run(repo, "offline")
+    check("unknown visibility without flag is refused", p.returncode == 3 and "--confirm-private" in p.stdout and untouched(repo), p.stdout + p.stderr)
+    p = run(repo, "offline", ("--confirm-private", "git@github.com:sample-owner/other.git"))
+    check("mismatched confirmation flag is refused", p.returncode == 3 and "does not match" in p.stdout and untouched(repo), p.stdout + p.stderr)
+    p = run(repo, "offline", ("--confirm-private", github))
+    check("matching confirmation flag allows unknown repo", p.returncode == 0 and (repo / "design-floor" / "SKILL.md").is_file(), p.stdout + p.stderr)
+
+    p = run(make_repo("signed_out", github), "signed-out")
+    check("signed-out CLI asks for confirmation", p.returncode == 3 and "--confirm-private" in p.stdout, p.stdout + p.stderr)
+
+    empty_bin = tmp / "visibility_no_cli"
+    empty_bin.mkdir()
+    (empty_bin / "git").symlink_to(shutil.which("git"))
+    p = run(make_repo("missing_cli", github), "private", path=empty_bin)
+    check("missing CLI asks for confirmation", p.returncode == 3 and "--confirm-private" in p.stdout, p.stdout + p.stderr)
+
+    p = run(make_repo("gitlab_private", gitlab), "private")
+    calls = [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
+    check("private GitLab repo is allowed", p.returncode == 0, p.stdout + p.stderr)
+    check("GitLab visibility uses glab", ["glab", "api", "--hostname", "gitlab.com", "projects/sample-group%2Fsubgroup%2Fskills"] in calls, calls)
+    p = run(make_repo("gitlab_public", gitlab), "public")
+    check("public GitLab repo is refused", p.returncode == 3 and "public" in p.stdout, p.stdout + p.stderr)
+
+    other = "https://example.com/skills.git"
+    log.write_text("", encoding="utf-8")
+    repo = make_repo("other", other)
+    p = run(repo, "private")
+    check("other host asks for confirmation without calling visibility CLI", p.returncode == 3 and "--confirm-private" in p.stdout and log.read_text() == "", p.stdout + p.stderr)
+
+    repo = make_repo("push_public", github)
+    git(repo, "remote", "set-url", "--push", "origin", "https://github.com/sample-owner/public.git")
+    original = dp.remote_visibility
+    try:
+        dp.remote_visibility = lambda url, _repo: "public" if "public" in url else "private"
+        allowed, _msg = dp.skill_repo_access(repo, [github])
+    finally:
+        dp.remote_visibility = original
+    check("public push URL is refused", not allowed)
+
+    repo = make_repo("dirty", github)
+    (repo / "README.md").write_text("Uncommitted change\n", encoding="utf-8")
+    p = run(repo, "private")
+    check("dirty skill repo is refused", p.returncode == 3 and untouched(repo) and (repo / "README.md").read_text() == "Uncommitted change\n", p.stdout + p.stderr)
+
+    repo = make_repo("empty", github, initial=False)
+    p = run(repo, "private")
+    check("initial skill commit works in an empty repo", p.returncode == 0 and git(repo, "log", "--oneline").stdout.count("\n") == 1, p.stdout + p.stderr)
+
+    repo = make_repo("local", None)
+    p = run(repo, "unknown", path=empty_bin)
+    check("local repo without remote commits on a new branch", p.returncode == 0 and git(repo, "branch", "--show-current").stdout.strip().startswith("taste-skills-"), p.stdout + p.stderr)
+
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp_str:
         tmp = Path(tmp_str)
@@ -1001,6 +1150,7 @@ def main():
         test_skill_draft_and_public_repo_refusal(tmp)
         test_cold_start_signals_stay_out_of_scoring(tmp)
         test_revert_keeps_skills(tmp)
+        test_skill_repo_visibility_and_branches(tmp)
     if failures:
         print(f"Tests failed: {len(failures)}")
         return 1

@@ -18,7 +18,7 @@ Loops read `.loops-with-receipts/profile/decision-profile.md` to rank and pre-fi
 
 ## Privacy and git hygiene
 
-- **Fully local:** Python standard library only. No uploads, no network calls, no telemetry.
+- **Fully local:** Python standard library only. No uploads, no telemetry. The only network request is the optional `gh` or `glab` visibility check when saving skills to a repo with a GitHub or GitLab remote.
 - **Opt-in with preview:** off by default during Get Started. You see the exact sources, file counts, date range, and byte size before anything is read, and it runs only after a separate explicit yes.
 - **Redaction before write:** secrets (API keys, tokens, passwords, private keys, connection strings), email addresses, and phone numbers are redacted before anything is written. Decisions about family, health, money, or legal matters are dropped completely, keeping only a count.
 - **Never committed to git:** building the profile adds `.loops-with-receipts/profile/` to `.git/info/exclude` and checks with `git check-ignore`.
@@ -105,6 +105,12 @@ python3 scripts/decision_profile.py this-or-that --project . --question "Grid or
 python3 scripts/decision_profile.py skills-draft --project . --domain Design
 ```
 
-`skills-draft` prints the full skill and the held-out score. It saves only with `--yes`. If `--skill-repo` is public or its visibility cannot be confirmed, it refuses. With no repo, it saves to `.loops-with-receipts/skills/`. Revert keeps those skills unless you delete them yourself.
+`skills-draft` prints the full skill and the held-out score. It saves only with `--yes`. With no repo, it saves to `.loops-with-receipts/skills/`. Revert keeps those skills unless you delete them yourself.
+
+For `--skill-repo`, GitHub and GitLab visibility is checked with `gh repo view --json visibility` or `glab api`, if the matching CLI is installed and signed in. Private and internal repos are allowed. Public repos are refused. Every fetch and push URL is checked. A local repo with no remote is allowed.
+
+If visibility cannot be checked, the command stops. You can then confirm the repo yourself with `--confirm-private <remote-url>`; the URL must exactly match the remote. Repeat this flag for each unchecked remote. This flag cannot override a repo that is reported as public.
+
+When saving to a git repo, the command requires a clean working tree, creates a new `taste-skills-*` branch, and commits only the approved skills. It never pushes and prints the push command for you to run.
 
 Reference signals use source `reference`, `own-work`, or `stated`. They are stored in `references.jsonl`, stay out of `decisions.jsonl`, and never count toward held-out accuracy. A URL is shown in a preview and is not fetched. Images are described locally. Nothing is uploaded.

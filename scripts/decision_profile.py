@@ -7,7 +7,7 @@ personal-topic decisions, and writes a local profile under:
 
   .loops-with-receipts/profile/
 
-Python standard library only. Never makes network calls. Predictions only rank and
+Python standard library only. The optional saved skill repo check uses gh or glab to read remote visibility; nothing else makes network calls. Predictions only rank and
 pre-fill options and never approve any action.
 """
 import argparse
@@ -16,6 +16,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -3123,34 +3124,272 @@ def draft_floor_skill(domain: str, decisions: list, references: list, score_info
     return "\n".join(lines)
 
 
-def skill_repo_status(repo: Path) -> str:
-    """Return private, public, or unknown. Offline: a git repo with a remote cannot be confirmed private."""
-    if repo is None:
-        return "unknown"
-    repo = Path(repo)
-    if not repo.exists():
-        return "unknown"
-    git_dir = repo / ".git"
-    if not git_dir.exists():
-        # A plain local folder with no git remote is local storage, not a public repo.
-        return "private"
+def _run_visibility_cli(cmd: list, repo: Path):
     try:
-        remotes = subprocess.run(
-            ["git", "-C", str(repo), "remote"],
-            capture_output=True, text=True, check=False,
+        return subprocess.run(
+            cmd, cwd=str(repo), capture_output=True, text=True, check=False,
+            stdin=subprocess.DEVNULL, timeout=20,
         )
-    except Exception:
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _parse_remote_url(url: str):
+    """Return (host, owner/repo) for common HTTPS and SSH git remotes."""
+    m = re.match(r"^(?:https?|ssh|git)://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.+)$", url, re.IGNORECASE)
+    if not m:
+        m = re.match(r"^(?:[^@/:]+@)?([^/:]+):(.+)$", url)
+    if not m:
+        return None, None
+    host = m.group(1).lower()
+    path = m.group(2).strip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    if host == "ssh.github.com":
+        host = "github.com"
+    if host == "www.github.com":
+        host = "github.com"
+    return host, path
+
+
+def remote_visibility(url: str, repo: Path) -> str:
+    """Check a GitHub or GitLab remote with a signed-in CLI. Return private, internal, public, or unknown."""
+    host, path = _parse_remote_url(url)
+    parts = path.split("/") if path else []
+    if len(parts) < 2 or any(not p or p in (".", "..") for p in parts):
         return "unknown"
+    if host == "github.com":
+        if len(parts) != 2 or not shutil.which("gh"):
+            return "unknown"
+        auth = _run_visibility_cli(["gh", "auth", "status", "--hostname", "github.com"], repo)
+        if auth is None or auth.returncode != 0:
+            return "unknown"
+        res = _run_visibility_cli(["gh", "repo", "view", "github.com/" + path, "--json", "visibility"], repo)
+    elif host == "gitlab.com":
+        if not shutil.which("glab"):
+            return "unknown"
+        auth = _run_visibility_cli(["glab", "auth", "status", "--hostname", "gitlab.com"], repo)
+        if auth is None or auth.returncode != 0:
+            return "unknown"
+        from urllib.parse import quote
+        res = _run_visibility_cli(
+            ["glab", "api", "--hostname", "gitlab.com", "projects/" + quote(path, safe="")], repo
+        )
+    else:
+        return "unknown"
+    if res is None or res.returncode != 0:
+        return "unknown"
+    try:
+        data = json.loads(res.stdout)
+        visibility = str(data.get("visibility") or "").lower()
+    except (ValueError, AttributeError):
+        return "unknown"
+    return visibility if visibility in ("private", "internal", "public") else "unknown"
+
+
+def _git(repo: Path, *args):
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True, text=True, check=False,
+    )
+
+
+def skill_repo_remotes(repo: Path):
+    """Return (remote name, url) pairs for every fetch and push URL, or None if git fails."""
+    remotes = _git(repo, "remote")
     if remotes.returncode != 0:
-        return "unknown"
-    names = [n for n in remotes.stdout.splitlines() if n.strip()]
-    if not names:
-        return "private"
-    # Visibility of a remote cannot be confirmed without a network call.
-    return "unknown"
+        return None
+    out = []
+    for name in remotes.stdout.splitlines():
+        name = name.strip()
+        if not name:
+            continue
+        for args in (("remote", "get-url", "--all", name), ("remote", "get-url", "--push", "--all", name)):
+            res = _git(repo, *args)
+            if res.returncode != 0:
+                return None
+            for url in res.stdout.splitlines():
+                url = url.strip()
+                if url and (name, url) not in out:
+                    out.append((name, url))
+    return out
 
 
-def cmd_skills_draft(root: Path, domain: str, skill_repo: str, yes: bool) -> int:
+def skill_repo_access(repo: Path, confirm_private=None):
+    """Return (allowed, message). A public remote is always refused."""
+    repo = Path(repo)
+    if isinstance(confirm_private, str):
+        confirmations = [confirm_private]
+    else:
+        confirmations = list(confirm_private or [])
+    if not repo.exists() or not repo.is_dir():
+        return False, "Refused: the skill repo does not exist. Nothing was saved."
+    if not (repo / ".git").exists():
+        enclosing = _git(repo, "rev-parse", "--show-toplevel")
+        if enclosing.returncode == 0 and Path(enclosing.stdout.strip()).resolve() != repo.resolve():
+            return False, "Refused: this folder is inside a git repo. Pass the root of that repo. Nothing was saved."
+        if confirmations:
+            return False, "Refused: --confirm-private does not match a remote of this folder. Nothing was saved."
+        return True, ""
+    remotes = skill_repo_remotes(repo)
+    if remotes is None:
+        return False, "Refused: could not read the skill repo remotes. Nothing was saved."
+    urls = list(dict.fromkeys(url for _name, url in remotes))
+    if not urls:
+        if confirmations:
+            return False, "Refused: --confirm-private does not match a remote of this repo. Nothing was saved."
+        return True, ""
+    states = {url: remote_visibility(url, repo) for url in urls}
+    public = [url for url in urls if states[url] == "public"]
+    if public:
+        return False, "Refused: the skill repo is public (" + ", ".join(_display_remote(u) for u in public) + "). Nothing was saved."
+    mismatched = [c for c in confirmations if c not in urls]
+    if mismatched:
+        return False, (
+            "Refused: --confirm-private does not match the skill repo remote. Nothing was saved.\n"
+            + "Remote URL(s): " + ", ".join(_display_remote(u) for u in urls)
+        )
+    unknown = [url for url in urls if states[url] == "unknown" and url not in confirmations]
+    if unknown:
+        message = (
+            "Stopped: could not check whether the skill repo is private. No supported CLI is installed and signed in, "
+            "the check failed, or the host is not GitHub or GitLab. Nothing was saved.\n"
+            "If you have checked that this repo is private, re-run with:"
+        )
+        for url in unknown:
+            message += "\n  --confirm-private " + shlex.quote(_display_remote(url))
+        return False, message
+    return True, ""
+
+
+def _display_remote(url: str) -> str:
+    return re.sub(r"^([a-z][a-z0-9+.-]*://)([^/@]+)@", lambda m: m.group(1) + "[credentials]@", url, flags=re.IGNORECASE) if re.match(r"^https?://[^/@]+@", url, re.IGNORECASE) else url
+
+
+def skill_repo_status(repo: Path) -> str:
+    return "private" if skill_repo_access(repo)[0] else "unknown"
+
+
+def save_skills_on_new_branch(repo: Path, offered: list) -> int:
+    """Create a new branch, write the approved skills, and commit only those files. Never push."""
+    repo = Path(repo).resolve()
+    status = _git(repo, "status", "--porcelain")
+    if status.returncode != 0:
+        print("Refused: could not read the skill repo status. Nothing was saved.")
+        return 3
+    if status.stdout.strip():
+        print("Refused: the skill repo has uncommitted changes. Commit or set them aside first. Nothing was saved.")
+        return 3
+
+    ident = _git(repo, "var", "GIT_COMMITTER_IDENT")
+    author = _git(repo, "var", "GIT_AUTHOR_IDENT")
+    if ident.returncode != 0 or author.returncode != 0:
+        print("Refused: git has no commit author. Set user.name and user.email in the skill repo. Nothing was saved.")
+        return 3
+
+    paths = []
+    for dom, _text in offered:
+        slug = dom.lower().replace(" ", "-") + "-floor"
+        rel = slug + "/SKILL.md"
+        target = repo / rel
+        if (
+            not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug)
+            or (repo / slug).is_symlink()
+            or target.is_symlink()
+        ):
+            print("Refused: unsafe skill path for " + dom + ". Nothing was saved.")
+            return 3
+        paths.append(rel)
+
+    base = "taste-skills-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    branch = base
+    n = 2
+    while _git(repo, "show-ref", "--verify", "--quiet", "refs/heads/" + branch).returncode == 0:
+        branch = base + "-" + str(n)
+        n += 1
+
+    original_branch = _git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
+    original_head = _git(repo, "rev-parse", "--verify", "--quiet", "HEAD")
+    previous = {}
+    for rel in paths:
+        target = repo / rel
+        previous[rel] = target.read_bytes() if target.is_file() else None
+
+    created = _git(repo, "switch", "-c", branch)
+    if created.returncode != 0:
+        print("Refused: could not create a new branch. Nothing was saved. " + created.stderr.strip())
+        return 3
+
+    def rollback(reason: str) -> int:
+        for rel in paths:
+            target = repo / rel
+            old = previous[rel]
+            if old is None:
+                if target.exists():
+                    target.unlink()
+                _git(repo, "rm", "--cached", "--quiet", "--ignore-unmatch", "--", rel)
+                if target.parent.is_dir() and not any(target.parent.iterdir()):
+                    target.parent.rmdir()
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(old)
+                _git(repo, "add", "--", rel)
+        if original_branch.returncode == 0 and original_branch.stdout.strip():
+            restored = _git(repo, "switch", original_branch.stdout.strip())
+        elif original_head.returncode == 0 and original_head.stdout.strip():
+            restored = _git(repo, "switch", "--detach", original_head.stdout.strip())
+        else:
+            restored = None
+        if restored is not None and restored.returncode == 0:
+            _git(repo, "branch", "-D", branch)
+            print("Failed: " + reason + ". Restored the previous branch.")
+        else:
+            print("Failed: " + reason + ". The new branch " + branch + " was left in place.")
+        return 1
+
+    try:
+        for (dom, text), rel in zip(offered, paths):
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        return rollback("could not write skills (" + str(exc) + ")")
+
+    added = _git(repo, "add", "--", *paths)
+    if added.returncode != 0:
+        return rollback("could not stage skills: " + added.stderr.strip())
+    unchanged = _git(repo, "diff", "--cached", "--quiet", "--", *paths)
+    if unchanged.returncode == 0 and all(previous[rel] is not None for rel in paths):
+        # Nothing to commit: return to the original branch rather than leave an empty branch.
+        return rollback("the skills are identical to the saved versions, so no commit was made")
+    committed = _git(
+        repo, "commit", "--only", "-m",
+        "Add or update taste skills: " + ", ".join(rel.split("/")[0] for rel in paths),
+        "--", *paths,
+    )
+    if committed.returncode != 0:
+        return rollback("could not commit skills: " + (committed.stderr.strip() or committed.stdout.strip()))
+
+    commit = _git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+    for rel in paths:
+        print("Saved " + str(repo / rel))
+    print("Committed " + commit + " on new branch " + branch + ". Nothing was pushed.")
+    shown = _git(repo, "show", "--stat", "--oneline", "HEAD")
+    if shown.returncode == 0:
+        print(shown.stdout.rstrip())
+    remotes = skill_repo_remotes(repo) or []
+    names = list(dict.fromkeys(remote for remote, _url in remotes))
+    if names:
+        remote = "origin" if "origin" in names else names[0]
+        print("To push yourself:")
+        print("  git -C " + shlex.quote(str(repo)) + " push -u " + shlex.quote(remote) + " " + shlex.quote(branch))
+    else:
+        print("This repo has no remote, so there is no push command.")
+    return 0
+
+
+
+def cmd_skills_draft(root: Path, domain: str, skill_repo: str, yes: bool, confirm_private=None) -> int:
     profile_dir = root / PROFILE_DIR_REL
     decisions = load_existing_decisions(profile_dir)
     if not decisions and not load_references(profile_dir):
@@ -3179,24 +3418,31 @@ def cmd_skills_draft(root: Path, domain: str, skill_repo: str, yes: bool) -> int
         print("Preview only. Nothing was saved. Re-run with --yes to save.")
         return 0
 
+    if confirm_private and not skill_repo:
+        print("Refused: --confirm-private requires --skill-repo. Nothing was saved.")
+        return 3
     if skill_repo:
         dest_root = Path(skill_repo).expanduser()
-        status = skill_repo_status(dest_root)
-        if status != "private":
-            print("Refused: the skill repo is public or its visibility cannot be confirmed. Nothing was saved.")
+        allowed, message = skill_repo_access(dest_root, confirm_private)
+        if not allowed:
+            print(message)
             return 3
-        dest_root.mkdir(parents=True, exist_ok=True)
     else:
         dest_root = skills_dir(root)
         dest_root.mkdir(parents=True, exist_ok=True)
         print("No skill repo given. Saving to the local skills folder.")
 
-    for dom, text in offered:
-        slug = dom.lower().replace(" ", "-") + "-floor"
-        folder = dest_root / slug
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "SKILL.md").write_text(text, encoding="utf-8")
-        print("Saved " + str(folder / "SKILL.md"))
+    if skill_repo and (dest_root / ".git").exists():
+        rc = save_skills_on_new_branch(dest_root, offered)
+        if rc != 0:
+            return rc
+    else:
+        for dom, text in offered:
+            slug = dom.lower().replace(" ", "-") + "-floor"
+            folder = dest_root / slug
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "SKILL.md").write_text(text, encoding="utf-8")
+            print("Saved " + str(folder / "SKILL.md"))
     print("Link commands (not run):")
     for dom, _text in offered:
         slug = dom.lower().replace(" ", "-") + "-floor"
@@ -3346,6 +3592,7 @@ def main(argv=None) -> int:
     parser.add_argument("--no-sessions", action="store_true", help="Index saved prompt files only, not session history.")
     parser.add_argument("--text", default=None, help="Classify this text by domain (domains command).")
     parser.add_argument("--skill-repo", default=None, help="Private skill repo or local folder for saved floor skills.")
+    parser.add_argument("--confirm-private", action="append", default=None, metavar="REMOTE_URL", help="Confirm a remote is private when visibility cannot be checked. Must exactly match the remote URL.")
     parser.add_argument("--source", default=None, help="Reference source: reference, own-work, or stated.")
     parser.add_argument("--url", default=None, help="Optional reference URL. Shown in a preview and not fetched.")
     parser.add_argument("--question", default=None)
@@ -3388,7 +3635,7 @@ def main(argv=None) -> int:
     if args.command == "domains":
         return cmd_domains(root, args.text)
     if args.command == "skills-draft":
-        return cmd_skills_draft(root, args.domain, args.skill_repo, args.yes)
+        return cmd_skills_draft(root, args.domain, args.skill_repo, args.yes, args.confirm_private)
     if args.command == "cold-start":
         return cmd_cold_start(root)
     if args.command == "reference-add":

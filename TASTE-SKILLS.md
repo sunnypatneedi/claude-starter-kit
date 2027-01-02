@@ -9,7 +9,7 @@ Kit commands below are run from the project, with `scripts/decision_profile.py` 
 You are going to learn how I make decisions from my past agent sessions, then turn that into short starter skills that any agent can load. Work in this order and stop at every "wait for my yes".
 
 ## 0. Ask first
-1. Ask me for my private skill repo (a git URL or a local path). If I have none, say the skills will be saved to `.loops-with-receipts/skills/`. If I give a repo, confirm it is private. If it is public or you can't tell, stop and tell me. A local git repo with a remote cannot be confirmed private offline, so refuse it.
+1. Ask me for my private skill repo (a git URL or a local path). If I have none, say the skills will be saved to `.loops-with-receipts/skills/`. If I give a repo, ask for a local clone or path. Check visibility as described in step 7. If it is public, stop and tell me.
 2. Ask where my agent history lives if you can't find it. Check these places, and tell me which ones exist:
    - Claude Code: `~/.claude/projects/*/*.jsonl`
    - Codex: `~/.codex/sessions/**/*.jsonl`
@@ -75,8 +75,10 @@ Keep each skill under about one page. Name them `<domain>-floor`, for example `d
 Show me each skill's full text and its held-out score. Wait for my yes on each one. Then save:
 `python3 scripts/decision_profile.py skills-draft --project . --domain Design --skill-repo /path/to/private-skill-repo --yes`
 If I have no skill repo, omit `--skill-repo` and save to `.loops-with-receipts/skills/`.
-Never write to a public repo, or to a repo whose visibility you cannot confirm. Never put `decisions.jsonl` or raw session text in the repo.
-Commit only in the private skill repo, and show me the diff. Push or open a pull request only after a separate yes.
+For a GitHub or GitLab remote, the command checks visibility with `gh repo view --json visibility` or `glab api`, if that CLI is installed and signed in. Private and internal repos are allowed. Public repos are refused, even with a confirmation flag. A local repo with no remote is allowed.
+If visibility cannot be checked (no CLI, not signed in, offline, or another host), stop and ask me. Only after I confirm the repo is private, add `--confirm-private <remote-url>`. The URL must exactly match the remote. Repeat the flag for each remote that needs confirmation.
+Never write to a public repo. Never put `decisions.jsonl` or raw session text in the repo.
+After my yes, the command creates a new branch in the skill repo and commits only the approved skills there. The repo must have no uncommitted changes. Show me the diff. The command never pushes; it prints the push command. Push or open a pull request only after a separate yes.
 
 ## 8. Make them load everywhere
 Tell me the exact command to link the skill folders into each agent I use. Check each tool's current docs for its skill folder. For example, Claude Code often uses `~/.claude/skills/`. Cursor and Codex skill folders are whatever those tools document now. Print the commands. Run them only after my yes.
