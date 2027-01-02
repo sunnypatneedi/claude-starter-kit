@@ -19,4 +19,6 @@ This is the same path as Get Started. It installs the kit and turns loop mode on
 6. **Confirm.** Run `./verify-install.sh` in the project only if that script is the project's copy. Prefer `python3 scripts/loops_mode.py status --project <project>` from the kit. It must report loop mode on. If the kit is installed but the flag is missing or not on, the check fails.
 7. **Tell the user** what changed, where the snapshot is, and: "To go back, say: revert loops with receipts."
 
+Optional step (off by default): after install finishes, offer **Learn from past sessions**. Run `python3 scripts/decision_profile.py preview --project <project>` first so the user sees what will be read, and build the profile only after a separate explicit yes. See [DECISION-PROFILE.md](DECISION-PROFILE.md).
+
 Running integrate again when loop mode is already on changes nothing.

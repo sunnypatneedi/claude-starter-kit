@@ -17,4 +17,6 @@ Replies:
 - Give the timeline or all details when asked.
 - Keep the reply short. Existing reply rules of the host still apply.
 
+If `.loops-with-receipts/profile/decision-profile.md` exists, loops may read it to rank and pre-fill options and draft in the user's style. Label every predicted pick "Predicted from your past picks" with confidence and evidence count. A prediction never approves any action.
+
 To leave loop mode, the user says: revert loops with receipts.

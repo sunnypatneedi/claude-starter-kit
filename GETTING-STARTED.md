@@ -44,6 +44,10 @@ Run that from your project folder. It passes only when loop mode is on and the f
 - `receipts/` with the first install receipt
 - a snapshot under `.loops-with-receipts/snapshot/`
 
+## Optional: learn from past sessions
+
+After Get Started turns loop mode on, you can opt in to building a local decision profile from your Claude Code, Codex, and Cursor sessions. It previews what will be read first and asks for a separate yes. Pass `--learn-sessions` to `get-started.sh` or run `python3 scripts/decision_profile.py build`. See [DECISION-PROFILE.md](DECISION-PROFILE.md).
+
 ## 5. Go back
 
 Say "revert loops with receipts", or run:
@@ -52,6 +56,6 @@ Say "revert loops with receipts", or run:
 python3 /tmp/loops-with-receipts/scripts/loops_mode.py revert
 ```
 
-Revert asks for a yes, restores files that were changed, removes starter-kit files the install added (for example under `.claude/`), restores any file the install overwrote, removes the loop-mode flag, and keeps `receipts/` as history. User files that already existed and were not overwritten stay untouched. If an added file was edited after install, revert refuses and shows the diff. See [REVERT.md](REVERT.md).
+Revert asks for a yes, restores files that were changed, removes starter-kit files the install added (for example under `.claude/`), restores any file the install overwrote, removes the loop-mode flag, keeps `receipts/` as history, and keeps `.loops-with-receipts/profile/` by default (asking before deleting it). User files that already existed and were not overwritten stay untouched. If an added file was edited after install, revert refuses and shows the diff. See [REVERT.md](REVERT.md).
 
 Running Get Started again when loop mode is already on changes nothing.

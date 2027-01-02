@@ -37,6 +37,7 @@ POINTER = (
 STATE = ".loops-with-receipts"
 FLAG = STATE + "/loop-mode.json"
 MANIFEST = STATE + "/manifest.json"
+PROFILE_DIR = STATE + "/profile"
 PENDING = STATE + "/pending-starter"
 PENDING_PRE = PENDING + "/pre"
 PENDING_INVENTORY = PENDING + "/inventory.json"
@@ -272,7 +273,7 @@ def prune_empty_dirs(root: Path, rel: str):
             parent = parent.parent
 
 
-def integrate(root: Path, yes: bool, dry: bool) -> int:
+def integrate(root: Path, yes: bool, dry: bool, learn_sessions: bool = False) -> int:
     if flag_on(root) and (root / MANIFEST).is_file():
         print("Loop mode is already on. No changes.")
         return 0
@@ -422,6 +423,15 @@ def integrate(root: Path, yes: bool, dry: bool) -> int:
     print("First receipt: " + str(receipt_path.relative_to(root)))
     print("To go back, say: revert loops with receipts.")
     print("Or run: python3 scripts/loops_mode.py revert")
+
+    # Optional learn-from-past-sessions step (off by default; requires its own preview and yes)
+    if learn_sessions or (not yes and sys.stdin.isatty()):
+        import decision_profile
+        do_learn = learn_sessions
+        if not do_learn:
+            do_learn = ask("Optional: preview local agent sessions to build a local decision profile? (yes/no) ")
+        if do_learn:
+            decision_profile.cmd_build(root, {}, yes=yes, dry_run=False, write_receipt=True)
     return 0
 
 
@@ -450,7 +460,7 @@ def show_change_diff(root: Path, snap: Path, name: str):
         print("\n".join(diff))
 
 
-def revert(root: Path, yes: bool, dry: bool) -> int:
+def revert(root: Path, yes: bool, dry: bool, delete_profile: bool = False) -> int:
     manifest_path = root / MANIFEST
     if not manifest_path.is_file():
         if (root / FLAG).exists():
@@ -473,11 +483,17 @@ def revert(root: Path, yes: bool, dry: bool) -> int:
             show_change_diff(root, snap, name)
         return 3
 
-    print(
+    has_profile = (root / PROFILE_DIR).is_dir()
+    plan_msg = (
         "Plan: restore modified files (including starter-kit overwrites), "
         "remove added starter-kit and loop-mode files, remove the loop-mode flag, "
-        "keep receipts/."
+        "keep receipts/"
     )
+    if has_profile:
+        plan_msg += ", and keep " + PROFILE_DIR + "/ (unless you also approve deleting it)."
+    else:
+        plan_msg += "."
+    print(plan_msg)
     if dry:
         print("Dry run. No changes.")
         return 0
@@ -530,7 +546,21 @@ def revert(root: Path, yes: bool, dry: bool) -> int:
     else:
         print("  flag gone")
     print("BYTE-IDENTICAL RESTORE: " + str(ok))
-    print("Loop mode is off. Receipts were kept.")
+    if (root / PROFILE_DIR).is_dir():
+        should_delete = False
+        if delete_profile:
+            should_delete = yes or ask("Also delete " + PROFILE_DIR + "/? This cannot be undone. (yes/no) ")
+        elif not yes and sys.stdin.isatty():
+            should_delete = ask("Also delete " + PROFILE_DIR + "/? This cannot be undone. (yes/no) ")
+        if should_delete:
+            shutil.rmtree(root / PROFILE_DIR)
+            print("  removed " + PROFILE_DIR + "/")
+            print("Loop mode is off. Receipts were kept. Profile was deleted.")
+        else:
+            print("  kept " + PROFILE_DIR + "/")
+            print("Loop mode is off. Receipts and profile were kept.")
+    else:
+        print("Loop mode is off. Receipts were kept.")
     return 0 if ok else 1
 
 
@@ -557,12 +587,14 @@ def main() -> int:
     parser.add_argument("--yes", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--project", default=".")
+    parser.add_argument("--learn-sessions", action="store_true", help="Run the opt-in learn-from-past-sessions step after integrate.")
+    parser.add_argument("--delete-profile", action="store_true", help="Also delete .loops-with-receipts/profile/ on revert (asks unless --yes).")
     args = parser.parse_args()
     root = Path(args.project).resolve()
     if args.command == "integrate":
-        return integrate(root, args.yes, args.dry_run)
+        return integrate(root, args.yes, args.dry_run, learn_sessions=args.learn_sessions)
     if args.command == "revert":
-        return revert(root, args.yes, args.dry_run)
+        return revert(root, args.yes, args.dry_run, delete_profile=args.delete_profile)
     if args.command == "starter-begin":
         return starter_begin(root)
     if args.command == "starter-end":

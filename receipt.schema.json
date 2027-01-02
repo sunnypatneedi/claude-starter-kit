@@ -10,7 +10,7 @@
         "0.3.0",
         "0.4.0"
       ],
-      "description": "0.3.0 or 0.4.0. Version 0.4.0 adds the optional stop_reason, checker, control and live fields. Records written as 0.3.0 stay valid."
+      "description": "0.3.0 or 0.4.0. Version 0.4.0 adds optional stop_reason, checker, control, live, prediction, and followup prediction_outcome fields. Records written as 0.3.0 stay valid."
     },
     "id": {
       "type": "string",
@@ -163,6 +163,69 @@
       "required": [
         "merged",
         "confirmed_live"
+      ],
+      "additionalProperties": false
+    },
+    "prediction": {
+      "type": "object",
+      "description": "Optional prediction from a local decision profile. Predictions only rank and pre-fill options and never approve any action.",
+      "properties": {
+        "decision_kind": {
+          "type": "string",
+          "enum": [
+            "taste",
+            "naming",
+            "build",
+            "scope",
+            "other"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 2
+        },
+        "predicted_pick": {
+          "type": "string",
+          "minLength": 1
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "evidence_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "baseline_pick": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "profile_version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "decision_kind",
+        "options",
+        "predicted_pick",
+        "confidence",
+        "evidence_ids"
       ],
       "additionalProperties": false
     }
@@ -644,7 +707,10 @@
       "type": "object",
       "properties": {
         "schema_version": {
-          "const": "0.3.0"
+          "enum": [
+            "0.3.0",
+            "0.4.0"
+          ]
         },
         "id": {
           "type": "string",
@@ -785,6 +851,34 @@
           "required": [
             "headline",
             "summary"
+          ],
+          "additionalProperties": false
+        },
+        "prediction_outcome": {
+          "type": "object",
+          "description": "Optional outcome recorded later once a person makes the real pick, so prediction accuracy can be measured without editing the original receipt.",
+          "properties": {
+            "actual_pick": {
+              "type": "string",
+              "minLength": 1
+            },
+            "matched_prediction": {
+              "type": "boolean"
+            },
+            "matched_baseline": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "actual_pick",
+            "matched_prediction"
           ],
           "additionalProperties": false
         }

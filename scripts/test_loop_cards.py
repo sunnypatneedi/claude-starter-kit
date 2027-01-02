@@ -65,7 +65,7 @@ def write(folder, name, text):
 
 def lint_tests(tmp):
     cards = sorted(c for c in CARDS.glob("*.md") if c.name.lower() != "readme.md")
-    check("8 ready-made loop cards exist", len(cards) == 8, "found %d" % len(cards))
+    check("9 ready-made loop cards exist", len(cards) == 9, "found %d" % len(cards))
     code, out = run_lint()
     check("lint passes all ready-made loop cards", code == 0, out.strip())
 
@@ -142,6 +142,61 @@ reject("reject live without confirmed_live", x => { delete x.live.confirmed_live
 reject("reject live checked_on that is not a date", x => { x.live.checked_on = "yesterday"; });
 reject("reject empty stop_reason", x => { x.stop_reason = ""; });
 reject("reject control without description", x => { delete x.control.description; });
+accept("accept 0.4.0 receipt with optional prediction", x => {
+  x.prediction = {
+    decision_kind: "taste",
+    options: ["Swiss minimal", "Heavy gradient"],
+    predicted_pick: "Swiss minimal",
+    confidence: 0.82,
+    evidence_ids: ["dec-111111111111"],
+    baseline_pick: "Heavy gradient",
+    profile_version: "0.1.0"
+  };
+});
+reject("reject prediction with fewer than 2 options", x => {
+  x.prediction = {
+    decision_kind: "taste",
+    options: ["Only one"],
+    predicted_pick: "Only one",
+    confidence: 0.8,
+    evidence_ids: []
+  };
+});
+reject("reject prediction confidence out of range", x => {
+  x.prediction = {
+    decision_kind: "taste",
+    options: ["A", "B"],
+    predicted_pick: "A",
+    confidence: 1.5,
+    evidence_ids: []
+  };
+});
+const validateFollowup = ajv.compile({ $ref: schema.$id + "#/$defs/followup" });
+const baseFollowup = {
+  schema_version: "0.4.0",
+  type: "followup",
+  id: "fu-1",
+  receipt_id: sample.id,
+  sequence: 1,
+  date: "2027-01-02",
+  timezone: "UTC",
+  kind: "confirmation",
+  summary: "Human picked Swiss minimal.",
+  status: null,
+  confirmation: { date: "2027-01-02", note: "Human picked Swiss minimal." },
+  privacy: { visibility: "private", redacted_fields: [] },
+  prediction_outcome: {
+    actual_pick: "Swiss minimal",
+    matched_prediction: true,
+    matched_baseline: false
+  }
+};
+if (validateFollowup(baseFollowup)) console.log("PASS accept 0.4.0 followup with prediction_outcome");
+else { bad++; console.log("FAIL accept 0.4.0 followup with prediction_outcome: " + ajv.errorsText(validateFollowup.errors)); }
+const badFollowup = clone(baseFollowup);
+delete badFollowup.prediction_outcome.matched_prediction;
+if (!validateFollowup(badFollowup)) console.log("PASS reject followup prediction_outcome without matched_prediction");
+else { bad++; console.log("FAIL reject followup prediction_outcome without matched_prediction"); }
 process.exit(bad ? 1 : 0);
 """
 

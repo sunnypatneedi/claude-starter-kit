@@ -28,6 +28,7 @@ A card can add a Steps section. Steps are not required.
 | [Fresh-Agent Test](loop-cards/fresh-agent-test.md) | Have a new agent with no context try to break the work. |
 | [Scoreboard First](loop-cards/scoreboard-first.md) | Measure where the time goes before fixing anything. |
 | [Release Hardening](loop-cards/release-hardening.md) | Turn a release candidate into a launch candidate with evidence. |
+| [Decision Profile](loop-cards/decision-profile.md) | Build and refresh a local decision profile from past sessions and score it on held-out picks. |
 
 ## Lint
 
