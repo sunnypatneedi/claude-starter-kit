@@ -2,7 +2,7 @@
 
 **Done, with proof.**
 
-I help people building with AI agents ship work they can trust. I led engineering teams at Apple Maps, where I set evaluation thresholds for predicted business hours, and for two years I have built AI products solo with agents.
+I help people who build with AI agents ship work they can trust. Former Apple engineering lead, now two years building AI products solo with agents.
 
 ## What you get in 30 seconds
 
