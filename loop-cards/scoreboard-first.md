@@ -2,6 +2,10 @@
 
 Measure where the time goes before fixing anything.
 
+## Domain
+
+Performance
+
 ## Target
 
 Time 100% of the stages of the pipeline and name the slowest ones.

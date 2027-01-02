@@ -183,7 +183,7 @@ See the [full skills index](skills/README.md). You can ask Claude in plain langu
 
 ## Get Started turns loop mode on
 
-Run [get-started.sh](get-started.sh) in your project, or paste this repo link and say "integrate". Either path shows the plan, waits for a yes, installs Loops with Receipts, and writes `.loops-with-receipts/loop-mode.json` with loop mode on. It also creates `receipts/` and a first receipt. See [GETTING-STARTED.md](GETTING-STARTED.md).
+Run [get-started.sh](get-started.sh) in your project, or paste this repo link and say "integrate". Either path shows the plan, waits for a yes, installs Loops with Receipts, and writes `.loops-with-receipts/loop-mode.json` with loop mode on. It also creates `receipts/` and a first receipt. See [GETTING-STARTED.md](GETTING-STARTED.md). To build taste skills from past sessions, including a cold start when history is thin, see [TASTE-SKILLS.md](TASTE-SKILLS.md).
 
 To go back, say "revert loops with receipts". Revert removes the loop-mode flag, restores files that were changed, removes starter-kit files the install added, and keeps `receipts/`. See [REVERT.md](REVERT.md).
 

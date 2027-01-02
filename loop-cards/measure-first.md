@@ -2,6 +2,11 @@
 
 Measure a setup before changing it, then measure again.
 
+## Domain
+
+Performance
+Secondary: Evals
+
 ## Target
 
 Measure startup time and context size, each at least 3 times, and report both before and after.
