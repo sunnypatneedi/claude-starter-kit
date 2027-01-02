@@ -2,6 +2,11 @@
 
 Turn past bug fixes into checks that catch the same bug if it comes back.
 
+## Domain
+
+Tests
+Secondary: Security
+
 ## Target
 
 Checks that catch at least 90% of past breakages. List every miss.

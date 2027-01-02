@@ -10,6 +10,7 @@ The lint fails a card when:
 - the Target or Proof uses a vague check such as "verify it works" or
   "proceed and verify"
 - the Second checker does not name a different model from the builder
+- the Domain section is missing, or names a domain that is not in domains.json
 
 Usage:
   python3 scripts/lint_loop_cards.py                 # lint loop-cards/*.md
@@ -18,11 +19,12 @@ Usage:
 Exit code 0 when every card passes, 1 when any card fails, 2 on a usage error.
 Uses only the Python standard library. Run it locally. It is not a CI workflow.
 """
+import json
 import re
 import sys
 from pathlib import Path
 
-REQUIRED = ["Target", "Proof", "Stop rule", "Second checker", "Quiet rule"]
+REQUIRED = ["Target", "Proof", "Stop rule", "Second checker", "Quiet rule", "Domain"]
 
 PLACEHOLDERS = {"", "-", "tbd", "todo", "none", "n/a", "na", "?", "..."}
 
@@ -77,7 +79,45 @@ def is_placeholder(body):
     return stripped in PLACEHOLDERS
 
 
-def lint_text(text):
+def known_domains(domains_path=None):
+    """Domain names and ids from the kit taxonomy, lowercased."""
+    path = Path(domains_path) if domains_path else Path(__file__).resolve().parent.parent / "domains.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    names = set()
+    for d in data.get("domains", []):
+        if d.get("id"):
+            names.add(str(d["id"]).lower())
+        if d.get("name"):
+            names.add(str(d["name"]).lower())
+    return names
+
+
+def check_domain(body, known):
+    errors = []
+    lines = [l.strip() for l in body.splitlines() if l.strip()]
+    if not lines:
+        return errors
+    primary = re.sub(r"^primary\s*:\s*", "", lines[0], flags=re.IGNORECASE).strip()
+    secondary = []
+    for l in lines[1:]:
+        m = re.match(r"^secondary\s*:\s*(.*)$", l, re.IGNORECASE)
+        if not m:
+            errors.append('domain line not understood: "%s" (use "Secondary: A, B")' % l)
+            continue
+        secondary.extend(s.strip() for s in m.group(1).split(",") if s.strip())
+    if known is None:
+        errors.append("domains.json not found, so the Domain cannot be checked")
+        return errors
+    for name in [primary] + secondary:
+        if name.lower() not in known:
+            errors.append('unknown domain: "%s" (see domains.json)' % name)
+    return errors
+
+
+def lint_text(text, known=None):
     errors = []
     secs = sections(text)
     for name in REQUIRED:
@@ -98,6 +138,10 @@ def lint_text(text):
             if m:
                 errors.append('vague check in %s: "%s"' % (key, m.group(0)))
                 break
+
+    domain = secs.get("domain", "")
+    if domain and not is_placeholder(domain):
+        errors.extend(check_domain(domain, known if known is not None else known_domains()))
 
     checker = secs.get("second checker", "")
     if checker and not is_placeholder(checker) and not DIFFERENT_MODEL.search(checker):
@@ -129,7 +173,7 @@ def main(argv):
         return 2
     failed = 0
     for f in files:
-        errors = lint_text(f.read_text(encoding="utf-8"))
+        errors = lint_text(f.read_text(encoding="utf-8"), known_domains())
         if errors:
             failed += 1
             print("FAIL " + str(f))

@@ -2,6 +2,11 @@
 
 Turn a release candidate into a launch candidate with evidence.
 
+## Domain
+
+Release
+Secondary: Tests
+
 ## Target
 
 Evidence for 100% of the acceptance criteria, then a go or no-go.

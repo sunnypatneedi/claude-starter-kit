@@ -10,7 +10,7 @@
         "0.3.0",
         "0.4.0"
       ],
-      "description": "0.3.0 or 0.4.0. Version 0.4.0 adds optional stop_reason, checker, control, live, prediction, and followup prediction_outcome fields. Records written as 0.3.0 stay valid."
+      "description": "0.3.0 or 0.4.0. Version 0.4.0 adds optional stop_reason, checker, control, live, prediction, domain, and followup prediction_outcome and domain fields. Records written as 0.3.0 stay valid."
     },
     "id": {
       "type": "string",
@@ -226,6 +226,28 @@
         "predicted_pick",
         "confidence",
         "evidence_ids"
+      ],
+      "additionalProperties": false
+    },
+    "domain": {
+      "type": "object",
+      "description": "Optional domain tag from domains.json. One primary domain and optional secondary domains.",
+      "properties": {
+        "primary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "secondary": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "primary"
       ],
       "additionalProperties": false
     }
@@ -879,6 +901,28 @@
           "required": [
             "actual_pick",
             "matched_prediction"
+          ],
+          "additionalProperties": false
+        },
+        "domain": {
+          "type": "object",
+          "description": "Optional domain tag from domains.json. One primary domain and optional secondary domains.",
+          "properties": {
+            "primary": {
+              "type": "string",
+              "minLength": 1
+            },
+            "secondary": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "primary"
           ],
           "additionalProperties": false
         }

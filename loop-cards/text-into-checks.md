@@ -2,6 +2,11 @@
 
 Turn written rules into checks, and keep only the text that earns its place.
 
+## Domain
+
+Tests
+Secondary: Evals
+
 ## Target
 
 Review 100% of doc, rule, and skill files.

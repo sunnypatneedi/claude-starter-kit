@@ -2,6 +2,10 @@
 
 Have a new agent with no context try to break the work.
 
+## Domain
+
+Tests
+
 ## Target
 
 1 fresh agent with no context tries to break the feature across the main user types and scenarios. Count the bugs it reproduces.

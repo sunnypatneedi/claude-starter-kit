@@ -61,3 +61,27 @@ Receipt schema 0.4.0 adds two optional fields while keeping all 0.3.0 and 0.4.0 
 
 - `prediction` on a receipt: `decision_kind`, `options`, `predicted_pick`, `confidence`, `evidence_ids`, optional `baseline_pick`, optional `profile_version`.
 - `prediction_outcome` on a follow-up record: `actual_pick`, `matched_prediction`, optional `matched_baseline`. Because written receipts are never edited, the real human pick is appended later as a follow-up.
+
+## Domains
+
+Every decision and indexed prompt gets one primary domain and optional secondary domains from [domains.json](domains.json) (see [DOMAINS.md](DOMAINS.md)): Design, Brand, Marketing (with SEO, GEO, AEO), Security, Authentication, Performance, Caching, Evals, Tests, Onboarding, Naming, Pricing, Release, Accessibility, Data, Infrastructure, Copy, Product, and Other. Add your own in `.loops-with-receipts/profile/domains.local.json`.
+
+- Decisions store `domain`, `secondary_domains` and `domain_confidence`. `decision-profile.md` has a **By domain** section.
+- `predict --domain Security` uses same-domain evidence first. If that domain has fewer than 3 decisions, it uses all history and labels the result as a fallback.
+- `score` reports per-domain held-out accuracy for domains with at least 5 held-out picks, next to the overall bar (10+ points over baseline on 30+ picks).
+
+## Prompts index
+
+```bash
+# Preview, then index saved prompts and past user prompts (asks for a yes)
+python3 scripts/decision_profile.py prompts --project . --prompts-path /path/to/prompt-library
+
+# Show prompts for one domain
+python3 scripts/decision_profile.py prompts-show --project . --domain Security
+
+# List domains, or classify one piece of text
+python3 scripts/decision_profile.py domains
+python3 scripts/decision_profile.py domains --text "Add a cache with a TTL"
+```
+
+The index reads `.claude/commands`, `.cursor/commands`, `.codex/prompts`, sections of `AGENTS.md` and `CLAUDE.md`, any prompt library you point at, and the prompts you typed in Claude Code, Codex and Cursor session history. It writes `.loops-with-receipts/profile/prompts-index.jsonl` and `prompts-index.md`, redacted, with personal-topic prompts dropped, and kept out of git like the rest of the profile. It writes nothing without a yes.

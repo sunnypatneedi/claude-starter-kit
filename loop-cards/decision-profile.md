@@ -2,6 +2,11 @@
 
 Build and refresh a local decision profile from past agent sessions so loops can rank and pre-fill options in the user's style without ever approving actions on their own.
 
+## Domain
+
+Evals
+Secondary: Product
+
 ## Target
 
 On held-out picks, top-1 prediction accuracy is at least 10 percentage points above the "always pick the recommended option" baseline, measured on at least 30 held-out picks. Also, at least 90% of 20 sampled extracted decisions are real human picks.

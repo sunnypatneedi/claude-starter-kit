@@ -2,6 +2,10 @@
 
 Look for a very large speedup and prove it with measurements.
 
+## Domain
+
+Performance
+
 ## Target
 
 A speedup of 10x or more on the whole user action.

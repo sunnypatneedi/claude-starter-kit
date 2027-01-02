@@ -35,6 +35,7 @@ PROFILE_VERSION = "0.1.0"
 HALF_LIFE_DAYS = 90.0
 MIN_HELD_OUT_DEFAULT = 30
 TARGET_GAIN_PP = 10.0
+MIN_DOMAIN_HELD_OUT = 5
 
 # ---------------------------------------------------------------------------
 # Redaction and personal-topic filters
@@ -1245,6 +1246,114 @@ def read_kit_receipts_file(path: Path):
 
 
 # ---------------------------------------------------------------------------
+# Domain taxonomy and classifier
+# ---------------------------------------------------------------------------
+
+KIT_DIR = Path(__file__).resolve().parent.parent
+DOMAINS_FILE = KIT_DIR / "domains.json"
+LOCAL_DOMAINS_REL = PROFILE_DIR_REL + "/domains.local.json"
+
+
+def load_domains(root: Path = None) -> list:
+    """Built-in domains from the kit, plus user domains from the local profile folder."""
+    data = json.loads(DOMAINS_FILE.read_text(encoding="utf-8"))
+    domains = [dict(d) for d in data.get("domains", [])]
+    if root is not None:
+        local = Path(root) / LOCAL_DOMAINS_REL
+        if local.is_file():
+            try:
+                extra = json.loads(local.read_text(encoding="utf-8")).get("domains", [])
+            except Exception:
+                extra = []
+            by_id = {d["id"]: i for i, d in enumerate(domains)}
+            for d in extra:
+                if not isinstance(d, dict) or not d.get("id") or not d.get("name"):
+                    continue
+                d = dict(d)
+                d.setdefault("parent", None)
+                d.setdefault("keywords", [])
+                d.setdefault("definition", "")
+                d["user_added"] = True
+                if d["id"] in by_id:
+                    domains[by_id[d["id"]]] = d
+                else:
+                    # Keep Other last
+                    idx = next((i for i, x in enumerate(domains) if x["id"] == "other"), len(domains))
+                    domains.insert(idx, d)
+                    by_id = {x["id"]: i for i, x in enumerate(domains)}
+    return domains
+
+
+def domain_names(root: Path = None) -> dict:
+    """Map lowercase id and name to the canonical domain name."""
+    out = {}
+    for d in load_domains(root):
+        out[d["id"].lower()] = d["name"]
+        out[d["name"].lower()] = d["name"]
+    return out
+
+
+def _keyword_hits(text: str, keyword: str) -> int:
+    kw = keyword.lower().strip()
+    if not kw:
+        return 0
+    pat = r"(?<![a-z0-9])" + re.escape(kw).replace(r"\ ", r"[\s-]+") + r"(?![a-z0-9])"
+    return len(re.findall(pat, text))
+
+
+def classify_domains(text: str, domains: list = None) -> dict:
+    """Return {primary, secondary, confidence, scores} for a piece of text."""
+    domains = domains if domains is not None else load_domains()
+    low = normalize_text(text)
+    scores = {}
+    for d in domains:
+        if d["id"] == "other":
+            continue
+        hits = 0
+        for kw in d.get("keywords") or []:
+            hits += _keyword_hits(low, kw)
+        if hits:
+            scores[d["id"]] = hits
+    by_id = {d["id"]: d for d in domains}
+    if not scores:
+        return {"primary": "Other", "secondary": [], "confidence": "low", "scores": {}}
+    order = {d["id"]: i for i, d in enumerate(domains)}
+    ranked = sorted(scores.items(), key=lambda kv: (-kv[1], order.get(kv[0], 999)))
+    top_id, top_hits = ranked[0]
+    second_hits = ranked[1][1] if len(ranked) > 1 else 0
+    secondary = [i for i, h in ranked[1:] if h * 2 >= top_hits]
+    parent = by_id.get(top_id, {}).get("parent")
+    if parent and parent in by_id and parent not in secondary:
+        secondary.append(parent)
+    if top_hits >= 3 and top_hits - second_hits >= 2:
+        conf = "high"
+    elif top_hits >= 2:
+        conf = "medium"
+    else:
+        conf = "low"
+    return {
+        "primary": by_id[top_id]["name"],
+        "secondary": [by_id[s]["name"] for s in secondary if s in by_id],
+        "confidence": conf,
+        "scores": {by_id[k]["name"]: v for k, v in ranked if k in by_id},
+    }
+
+
+def tag_decision_domains(decisions: list, domains: list) -> None:
+    for d in decisions:
+        text = " ".join([
+            str(d.get("question") or ""),
+            " ".join(str(o) for o in (d.get("options") or [])),
+            str(d.get("picked") or ""),
+            str(d.get("pick_text") or ""),
+        ])
+        c = classify_domains(text, domains)
+        d["domain"] = c["primary"]
+        d["secondary_domains"] = c["secondary"]
+        d["domain_confidence"] = c["confidence"]
+
+
+# ---------------------------------------------------------------------------
 # Redact, dedupe, reversals, edits, summarize
 # ---------------------------------------------------------------------------
 
@@ -1506,6 +1615,37 @@ def render_decision_profile_md(summary: dict, decisions: list, score_info: dict 
             )
     lines.append("")
 
+    lines.append("## By domain")
+    lines.append("")
+    by_domain = defaultdict(list)
+    for d in active:
+        by_domain[d.get("domain", "Other")].append(d)
+    if not by_domain:
+        lines.append("- Not enough picks yet.")
+    for dom in sorted(by_domain, key=lambda k: (-len(by_domain[k]), k)):
+        items = by_domain[dom]
+        picks = Counter()
+        for d in items:
+            label = d["picked"]
+            if label == "other" and d.get("pick_text"):
+                label = d["pick_text"]
+            picks[short_text(str(label), 80)] += 1
+        top = "; ".join(f"{lab} ({n})" for lab, n in picks.most_common(3))
+        lines.append(f"- **{dom}**: {len(items)} decision(s). Top picks: {top}")
+    if score_info and score_info.get("by_domain"):
+        lines.append("")
+        lines.append("Per-domain held-out accuracy:")
+        lines.append("")
+        for dom, info in sorted(score_info["by_domain"].items()):
+            if info.get("status") == "not_enough_evidence":
+                lines.append(f"- {dom}: not enough evidence ({info['held_out_count']} held-out pick(s)).")
+            else:
+                lines.append(
+                    f"- {dom}: {info['predictor_accuracy']*100:.1f}% vs baseline {info['baseline_accuracy']*100:.1f}% "
+                    f"({info['held_out_count']} held-out pick(s))."
+                )
+    lines.append("")
+
     for kind, heading in (
         ("taste", "Visual taste"),
         ("naming", "Naming"),
@@ -1536,7 +1676,42 @@ def _tokenize(text: str) -> set:
     return {t for t in re.findall(r"[a-z0-9]+", normalize_text(text)) if len(t) > 1 and t not in stop}
 
 
-def predict_from_decisions(train_decisions: list, kind: str, product_type: str, options: list, recommended=None, ref_date=None):
+MIN_DOMAIN_EVIDENCE = 3
+
+
+def predict_from_decisions(train_decisions: list, kind: str, product_type: str, options: list, recommended=None, ref_date=None, domain: str = None):
+    """Rank options using recency-weighted past picks. Deterministic, stdlib-only.
+
+    With a domain, same-domain evidence is used first. If that domain has fewer than
+    MIN_DOMAIN_EVIDENCE active decisions, the overall history is used and the result
+    is labeled as a fallback.
+    """
+    if domain:
+        same = [
+            d for d in train_decisions
+            if d.get("superseded_by") is None
+            and d.get("picked") not in ("unclear", None)
+            and (d.get("domain") == domain or domain in (d.get("secondary_domains") or []))
+        ]
+        if len(same) >= MIN_DOMAIN_EVIDENCE:
+            res = _predict_core(same, kind, product_type, options, recommended, ref_date)
+            res["domain"] = domain
+            res["evidence_scope"] = "same-domain"
+            res["fallback"] = False
+            return res
+        res = _predict_core(train_decisions, kind, product_type, options, recommended, ref_date)
+        res["domain"] = domain
+        res["evidence_scope"] = "overall (fallback: fewer than %d same-domain decisions)" % MIN_DOMAIN_EVIDENCE
+        res["fallback"] = True
+        return res
+    res = _predict_core(train_decisions, kind, product_type, options, recommended, ref_date)
+    res["domain"] = None
+    res["evidence_scope"] = "overall"
+    res["fallback"] = False
+    return res
+
+
+def _predict_core(train_decisions: list, kind: str, product_type: str, options: list, recommended=None, ref_date=None):
     """Rank options using recency-weighted past picks. Deterministic, stdlib-only."""
     active = [
         d for d in train_decisions
@@ -1673,19 +1848,42 @@ def score_held_out(decisions: list, min_held_out: int = MIN_HELD_OUT_DEFAULT):
 
     pred_hits = 0
     base_hits = 0
+    per_domain = defaultdict(lambda: {"held_out_count": 0, "pred_hits": 0, "base_hits": 0, "fallbacks": 0})
     for d in held:
+        dom = d.get("domain") or "Other"
         pred = predict_from_decisions(
             train,
             d["kind"],
             d["product_type"],
             d["options"],
             recommended=d.get("recommended"),
+            domain=dom,
         )
-        if normalize_text(pred["predicted_pick"]) == normalize_text(d["picked"]):
+        hit = normalize_text(pred["predicted_pick"]) == normalize_text(d["picked"])
+        if hit:
             pred_hits += 1
         base_pick = d.get("recommended") if d.get("recommended") else d["options"][0]
-        if normalize_text(base_pick) == normalize_text(d["picked"]):
+        bhit = normalize_text(base_pick) == normalize_text(d["picked"])
+        if bhit:
             base_hits += 1
+        pd_ = per_domain[dom]
+        pd_["held_out_count"] += 1
+        pd_["pred_hits"] += 1 if hit else 0
+        pd_["base_hits"] += 1 if bhit else 0
+        pd_["fallbacks"] += 1 if pred.get("fallback") else 0
+    by_domain = {}
+    for dom, v in per_domain.items():
+        if v["held_out_count"] < MIN_DOMAIN_HELD_OUT:
+            by_domain[dom] = {"status": "not_enough_evidence", "held_out_count": v["held_out_count"], "min_held_out": MIN_DOMAIN_HELD_OUT}
+        else:
+            by_domain[dom] = {
+                "status": "scored",
+                "held_out_count": v["held_out_count"],
+                "predictor_accuracy": round(v["pred_hits"] / v["held_out_count"], 4),
+                "baseline_accuracy": round(v["base_hits"] / v["held_out_count"], 4),
+                "gap_pp": round((v["pred_hits"] - v["base_hits"]) / v["held_out_count"] * 100.0, 2),
+                "fallbacks": v["fallbacks"],
+            }
 
     pred_acc = pred_hits / len(held)
     base_acc = base_hits / len(held)
@@ -1704,6 +1902,7 @@ def score_held_out(decisions: list, min_held_out: int = MIN_HELD_OUT_DEFAULT):
         "target_pp": TARGET_GAIN_PP,
         "gain_under_20_pct": rel_gain < 0.20,
         "held_out_ids": [d["id"] for d in held],
+        "by_domain": by_domain,
     }
 
 
@@ -1824,6 +2023,7 @@ def build_candidate(root: Path, overrides: dict = None):
     profile_dir = root / PROFILE_DIR_REL
     edits = load_edits(profile_dir)
     final_decisions, custom_prefs = apply_edits(deduped, edits)
+    tag_decision_domains(final_decisions, load_domains(root))
     summary = summarize_preferences(final_decisions, custom_prefs)
     score_info = score_held_out(final_decisions)
 
@@ -1844,6 +2044,7 @@ def build_candidate(root: Path, overrides: dict = None):
         "counts_by_confidence": dict(Counter(d["confidence"] for d in final_decisions)),
         "counts_by_kind": dict(Counter(d["kind"] for d in final_decisions)),
         "counts_by_source": dict(Counter(d["source"] for d in final_decisions)),
+        "counts_by_domain": dict(Counter(d.get("domain", "Other") for d in final_decisions)),
         "dropped_personal": dropped_personal,
         "redacted_counts": redacted_counts,
         "score": score_info,
@@ -1987,6 +2188,342 @@ def diff_profiles(old_decisions: list, new_decisions: list, old_md: str, new_md:
 
 
 # ---------------------------------------------------------------------------
+# Prompt index: categorize saved prompts and past user prompts by domain
+# ---------------------------------------------------------------------------
+
+PROMPT_FILE_SUFFIXES = (".md", ".txt", ".mdc")
+SKIP_PROMPT_PREFIXES = ("<system", "<environment", "<command-", "<local-command", "<user_instructions", "<permissions")
+FENCE = chr(96) * 3
+
+
+def _looks_like_prompt(text: str) -> bool:
+    s = (text or "").strip()
+    if len(s) < 12:
+        return False
+    low = s.lower()
+    if any(low.startswith(p) for p in SKIP_PROMPT_PREFIXES):
+        return False
+    return True
+
+
+def _split_markdown_sections(text: str):
+    """Split a markdown file into (heading, body) sections on # and ## headings."""
+    sections = []
+    heading = None
+    body = []
+    in_fence = False
+    for line in text.splitlines():
+        if line.strip().startswith(FENCE):
+            in_fence = not in_fence
+        m = re.match(r"^(#{1,2})\s+(.*)$", line) if not in_fence else None
+        if m:
+            if heading is not None or "".join(body).strip():
+                sections.append((heading, "\n".join(body).strip()))
+            heading = m.group(2).strip()
+            body = []
+        else:
+            body.append(line)
+    if heading is not None or "".join(body).strip():
+        sections.append((heading, "\n".join(body).strip()))
+    return sections
+
+
+def collect_prompt_files(root: Path, extra_paths: list):
+    """Return [(source_label, path)] for saved prompt files."""
+    found = []
+    for sub in (".claude/commands", ".cursor/commands", ".codex/prompts"):
+        d = root / sub
+        if d.is_dir():
+            for f in sorted(d.rglob("*")):
+                if f.is_file() and f.suffix.lower() in PROMPT_FILE_SUFFIXES:
+                    found.append(("saved-command", f))
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        f = root / name
+        if f.is_file():
+            found.append(("instructions-section", f))
+    for raw in extra_paths or []:
+        pth = Path(raw)
+        if pth.is_file():
+            found.append(("prompt-library", pth))
+        elif pth.is_dir():
+            for f in sorted(pth.rglob("*")):
+                if f.is_file() and f.suffix.lower() in PROMPT_FILE_SUFFIXES:
+                    found.append(("prompt-library", f))
+    return found
+
+
+def _claude_user_prompts(path: Path):
+    out = []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return out
+    for line_no, raw in enumerate(lines, 1):
+        try:
+            obj = json.loads(raw)
+        except Exception:
+            continue
+        if not isinstance(obj, dict) or obj.get("type") != "user" or obj.get("isSidechain"):
+            continue
+        msg = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+        text = _extract_claude_text(msg.get("content"))
+        if _looks_like_prompt(text):
+            out.append((text, iso_date(obj.get("timestamp")), line_no))
+    return out
+
+
+def _codex_user_prompts(path: Path):
+    out = []
+    if path.name.endswith(".zst"):
+        if _stdlib_zstd is None:
+            return out
+        try:
+            lines = _stdlib_zstd.decompress(path.read_bytes()).decode("utf-8", errors="replace").splitlines()
+        except Exception:
+            return out
+    else:
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return out
+    for line_no, raw in enumerate(lines, 1):
+        try:
+            obj = json.loads(raw)
+        except Exception:
+            continue
+        if not isinstance(obj, dict) or obj.get("type") != "response_item":
+            continue
+        payload = obj.get("payload") if isinstance(obj.get("payload"), dict) else {}
+        if payload.get("type") == "message" and payload.get("role") == "user":
+            text = _extract_codex_text(payload.get("content"))
+            if _looks_like_prompt(text):
+                out.append((text, iso_date(obj.get("timestamp")), line_no))
+    return out
+
+
+def _cursor_desktop_user_prompts(db_path: Path):
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            copy_path = _copy_sqlite_readonly(db_path, Path(tmp))
+            conn = sqlite3.connect(f"file:{copy_path}?mode=ro", uri=True)
+        except Exception:
+            return out
+        try:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "cursorDiskKV" not in tables:
+                return out
+            for rowid, key, val in conn.execute(
+                "SELECT rowid, key, value FROM cursorDiskKV WHERE key LIKE 'bubbleId:%' LIMIT 50000"
+            ):
+                try:
+                    obj = json.loads(val.decode("utf-8", errors="replace") if isinstance(val, bytes) else str(val))
+                except Exception:
+                    continue
+                if isinstance(obj, dict) and obj.get("type") == 1 and isinstance(obj.get("text"), str) and _looks_like_prompt(obj["text"]):
+                    out.append((obj["text"], iso_date(obj.get("createdAt")), hash_ref(str(db_path) + "#" + key, rowid)))
+        except sqlite3.DatabaseError:
+            return out
+        finally:
+            conn.close()
+    return out
+
+
+def _cursor_cli_user_prompts(db_path: Path):
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            copy_path = _copy_sqlite_readonly(db_path, Path(tmp))
+            conn = sqlite3.connect(f"file:{copy_path}?mode=ro", uri=True)
+        except Exception:
+            return out
+        try:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "blobs" not in tables:
+                return out
+            date = iso_date(db_path.stat().st_mtime)
+            for rowid, bid, data in conn.execute("SELECT rowid, id, data FROM blobs ORDER BY rowid ASC LIMIT 10000"):
+                msg = _decode_blob_message(data)
+                if msg and msg[0] == "user" and _looks_like_prompt(msg[1]):
+                    out.append((msg[1], date, hash_ref(str(db_path), rowid)))
+        except sqlite3.DatabaseError:
+            return out
+        finally:
+            conn.close()
+    return out
+
+
+def collect_session_prompts(root: Path, overrides: dict):
+    discovered, _ = discover_sources(root, overrides)
+    out = []
+    for p in discovered["claude-code"]:
+        for text, date, line_no in _claude_user_prompts(p):
+            out.append(("session-claude-code", text, date, hash_ref(str(p), line_no)))
+    for p in discovered["codex"] + discovered["codex-zst"]:
+        for text, date, line_no in _codex_user_prompts(p):
+            out.append(("session-codex", text, date, hash_ref(str(p), line_no)))
+    for db in discovered["cursor-desktop"]:
+        for text, date, ref in _cursor_desktop_user_prompts(db):
+            out.append(("session-cursor-desktop", text, date, ref))
+    for db in discovered["cursor-cli"]:
+        for text, date, ref in _cursor_cli_user_prompts(db):
+            out.append(("session-cursor-cli", text, date, ref))
+    return out
+
+
+def build_prompt_index(root: Path, overrides: dict, extra_paths: list, include_sessions: bool = True):
+    domains = load_domains(root)
+    entries = []
+    dropped = Counter()
+    redacted = Counter()
+
+    def add(source, ref, date, title, text):
+        full = ((title or "") + "\n" + (text or "")).strip()
+        topic = detect_personal_topic(full)
+        if topic:
+            dropped[topic] += 1
+            return
+        clean, tags = redact_text(full)
+        for tg in tags:
+            redacted[tg] += 1
+        c = classify_domains(clean, domains)
+        pid = "prm-" + hashlib.sha256((source + "|" + ref + "|" + normalize_text(clean)[:400]).encode("utf-8")).hexdigest()[:12]
+        clean_title = short_text(redact_text(title)[0], 120) if title else None
+        entries.append({
+            "id": pid,
+            "source": source,
+            "ref": ref,
+            "date": date,
+            "title": clean_title,
+            "excerpt": short_text(clean, 400),
+            "domain": c["primary"],
+            "secondary_domains": c["secondary"],
+            "domain_confidence": c["confidence"],
+            "redactions": sorted(set(tags)),
+        })
+
+    for label, f in collect_prompt_files(root, extra_paths):
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        try:
+            rel = f.resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            rel = f.name
+        if label == "instructions-section":
+            for i, (heading, body) in enumerate(_split_markdown_sections(text), 1):
+                if (heading or body).strip():
+                    add(label, hash_ref(rel, i), iso_date(f.stat().st_mtime), heading or rel, body)
+        else:
+            add(label, hash_ref(rel, 1), iso_date(f.stat().st_mtime), f.stem, text)
+
+    if include_sessions:
+        for source, text, date, ref in collect_session_prompts(root, overrides):
+            add(source, ref, date, None, text)
+
+    seen = set()
+    deduped = []
+    for e in entries:
+        key = (e["source"], normalize_text(e["excerpt"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(e)
+    return deduped, dict(dropped), dict(redacted)
+
+
+def render_prompts_index_md(entries: list, domain_filter: str = None) -> str:
+    by_domain = defaultdict(list)
+    for e in entries:
+        by_domain[e["domain"]].append(e)
+    lines = ["# Prompts by domain", "", "Local only. Redacted. Loops can pull your past prompts for one domain.", ""]
+    doms = sorted(by_domain, key=lambda k: (-len(by_domain[k]), k))
+    extra = []
+    if domain_filter:
+        doms = [d for d in doms if d.lower() == domain_filter.lower()]
+        extra = [
+            e for e in entries
+            if e["domain"].lower() != domain_filter.lower()
+            and domain_filter.lower() in [s.lower() for s in e.get("secondary_domains") or []]
+        ]
+    if not doms and not extra:
+        lines.append("- No prompts indexed for this domain.")
+    for dom in doms:
+        lines.append(f"## {dom} ({len(by_domain[dom])})")
+        lines.append("")
+        for e in by_domain[dom]:
+            sec = ", ".join(e.get("secondary_domains") or [])
+            head = e["title"] + ": " if e.get("title") else ""
+            lines.append(f"- [{e['source']}, {e['domain_confidence']}{', also ' + sec if sec else ''}] {head}{short_text(e['excerpt'], 160)}")
+        lines.append("")
+    if extra:
+        lines.append(f"## {domain_filter} as a secondary domain ({len(extra)})")
+        lines.append("")
+        for e in extra:
+            lines.append(f"- [{e['source']}, primary {e['domain']}] {short_text(e['excerpt'], 160)}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def cmd_prompts(root: Path, overrides: dict, extra_paths: list, include_sessions: bool, yes: bool, dry_run: bool, domain_filter: str) -> int:
+    profile_dir = root / PROFILE_DIR_REL
+    files = collect_prompt_files(root, extra_paths)
+    print("Preview of prompt sources that will be read (read-only):")
+    print(f"  - saved prompt files and instruction sections: {len(files)} file(s)")
+    if include_sessions:
+        _, summary = discover_sources(root, overrides)
+        print(format_preview(summary))
+    else:
+        print("  - session history: skipped (--no-sessions)")
+    if dry_run:
+        print("Dry run. Nothing was read or written.")
+        return 0
+    if not yes and not ask_yes("Read these prompts and write a local prompts index? (yes/no) "):
+        print("Not approved. Nothing was read or written.")
+        return 2
+    entries, dropped, redacted = build_prompt_index(root, overrides, extra_paths, include_sessions)
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    with (profile_dir / "prompts-index.jsonl").open("w", encoding="utf-8") as f:
+        for e in entries:
+            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+    (profile_dir / "prompts-index.md").write_text(render_prompts_index_md(entries), encoding="utf-8")
+    ensure_git_exclude(root)
+    counts = Counter(e["domain"] for e in entries)
+    print(f"Prompts index written: {len(entries)} prompt(s) in {profile_dir.relative_to(root)}")
+    for dom, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        print(f"  - {dom}: {n}")
+    print(f"  Dropped personal: {dropped}")
+    print(f"  Redacted items: {redacted}")
+    if domain_filter:
+        print("")
+        print(render_prompts_index_md(entries, domain_filter))
+    return 0
+
+
+def cmd_prompts_show(root: Path, domain_filter: str) -> int:
+    p = root / PROFILE_DIR_REL / "prompts-index.jsonl"
+    if not p.is_file():
+        print("No prompts index found. Run prompts first.")
+        return 1
+    entries = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
+    print(render_prompts_index_md(entries, domain_filter))
+    return 0
+
+
+def cmd_domains(root: Path, text: str) -> int:
+    domains = load_domains(root)
+    if text:
+        print(json.dumps(classify_domains(text, domains), indent=2))
+        return 0
+    for d in domains:
+        parent = f" (under {d['parent']})" if d.get("parent") else ""
+        tag = " [user]" if d.get("user_added") else ""
+        print(f"{d['name']}{parent}{tag}: {d.get('definition', '')}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Interactive prompt helper
 # ---------------------------------------------------------------------------
 
@@ -2119,6 +2656,7 @@ def cmd_edit(root: Path, decision_id: str, picked: str, kind: str, drop_id: str,
     existing = load_existing_decisions(profile_dir)
     edits = load_edits(profile_dir)
     updated, custom_prefs = apply_edits(existing, edits)
+    tag_decision_domains(updated, load_domains(root))
     summary = summarize_preferences(updated, custom_prefs)
     score_info = score_held_out(updated)
 
@@ -2163,14 +2701,14 @@ def cmd_score(root: Path, min_held_out: int) -> int:
     return 0
 
 
-def cmd_predict(root: Path, kind: str, product_type: str, options_str: str, recommended: str) -> int:
+def cmd_predict(root: Path, kind: str, product_type: str, options_str: str, recommended: str, domain: str = None) -> int:
     profile_dir = root / PROFILE_DIR_REL
     decisions = load_existing_decisions(profile_dir)
     options = [o.strip() for o in options_str.split("|") if o.strip()]
     if len(options) < 2:
         print("Provide at least 2 options separated by '|'.")
         return 2
-    res = predict_from_decisions(decisions, kind, product_type, options, recommended=recommended)
+    res = predict_from_decisions(decisions, kind, product_type, options, recommended=recommended, domain=domain)
     print(json.dumps(res, indent=2))
     return 0
 
@@ -2179,7 +2717,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Local decision profile for Loops with Receipts.")
     parser.add_argument(
         "command",
-        choices=["preview", "build", "refresh", "show", "edit", "delete", "score", "predict"],
+        choices=["preview", "build", "refresh", "show", "edit", "delete", "score", "predict", "prompts", "prompts-show", "domains"],
     )
     parser.add_argument("--project", default=".")
     parser.add_argument("--yes", action="store_true")
@@ -2200,6 +2738,10 @@ def main(argv=None) -> int:
     parser.add_argument("--product-type", default="general")
     parser.add_argument("--options", default="")
     parser.add_argument("--recommended", default=None)
+    parser.add_argument("--domain", default=None, help="Domain for predict, prompts-show, or prompts output.")
+    parser.add_argument("--prompts-path", action="append", default=[], help="Prompt library file or folder to index (repeatable).")
+    parser.add_argument("--no-sessions", action="store_true", help="Index saved prompt files only, not session history.")
+    parser.add_argument("--text", default=None, help="Classify this text by domain (domains command).")
 
     args = parser.parse_args(argv)
     root = Path(args.project).resolve()
@@ -2227,8 +2769,14 @@ def main(argv=None) -> int:
         return cmd_delete(root, args.yes)
     if args.command == "score":
         return cmd_score(root, args.min_held_out)
+    if args.command == "prompts":
+        return cmd_prompts(root, overrides, args.prompts_path, not args.no_sessions, args.yes, args.dry_run, args.domain)
+    if args.command == "prompts-show":
+        return cmd_prompts_show(root, args.domain)
+    if args.command == "domains":
+        return cmd_domains(root, args.text)
     if args.command == "predict":
-        return cmd_predict(root, args.kind or "other", args.product_type, args.options, args.recommended)
+        return cmd_predict(root, args.kind or "other", args.product_type, args.options, args.recommended, domain=args.domain)
     return 1
 
 

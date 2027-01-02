@@ -2,12 +2,13 @@
 
 A loop card is the short plan a loop fills in before it runs. Most loops fail because they leave out a part, not because the agent is weak. The card makes every part required, including when to stay quiet.
 
-## The five fields
+## The six fields
 
-Every loop card has these five sections, as level-2 headings:
+Every loop card has these six sections, as level-2 headings:
 
 | Field | What it holds |
 | --- | --- |
+| Domain | The kind of work, from [domains.json](domains.json). The first line is the primary domain; an optional `Secondary:` line lists others. See [DOMAINS.md](DOMAINS.md). |
 | Target | What the loop aims for, as a number. "Verify it works" does not count. |
 | Proof | The evidence that counts, fixed before the run. |
 | Stop rule | When the loop stops, for example "stop after 2 rounds with no gain". |
@@ -43,6 +44,7 @@ With no arguments, it checks every card in `loop-cards/`. You can also pass file
 The lint fails a card when:
 
 - a required section is missing, empty, or a placeholder such as "TBD"
+- the Domain names a domain that is not in `domains.json`
 - the Target has no number
 - the Target or Proof uses a vague check such as "verify it works" or "proceed and verify"
 - the Second checker does not name a different model from the builder

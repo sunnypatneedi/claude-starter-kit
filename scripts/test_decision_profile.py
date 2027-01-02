@@ -611,6 +611,181 @@ def test_integrate_and_revert_keeps_profile(tmp: Path):
     check("revert --delete-profile --yes deletes profile", not (proj / ".loops-with-receipts" / "profile").exists())
 
 
+def test_domain_classification(tmp: Path):
+    domains = dp.load_domains()
+    ids = {d["id"] for d in domains}
+    for need in ("design", "brand", "marketing", "seo", "geo", "aeo", "security", "authentication",
+                 "performance", "caching", "evals", "tests", "onboarding", "naming", "pricing",
+                 "release", "accessibility", "data", "infrastructure", "copy", "product", "other"):
+        check("taxonomy has domain: " + need, need in ids)
+    cases = {
+        "Make the layout minimal with a serif font and a warm palette": "Design",
+        "Rotate the leaked API key and fix the security headers": "Security",
+        "Improve SEO with Search Console keywords and a sitemap": "SEO",
+        "Get cited by AI answers: answer engine optimization": "AEO",
+        "Add a cache with a TTL and cache invalidation": "Caching",
+        "Add unit tests and run the test suite on the simulator": "Tests",
+        "Fix the sign-in flow and OAuth login session": "Authentication",
+        "Speed up startup latency and reduce bundle size": "Performance",
+        "Improve the first run onboarding and get started trial": "Onboarding",
+        "Rename the repo and pick a product name": "Naming",
+        "Keep the offer unpriced and change the founding price": "Pricing",
+        "zzz qqq": "Other",
+    }
+    for text, want in cases.items():
+        got = dp.classify_domains(text, domains)
+        check("classify '%s' -> %s" % (text[:40], want), got["primary"] == want, got)
+    seo = dp.classify_domains("Improve SEO with Search Console keywords and a sitemap", domains)
+    check("subdomain SEO lists Marketing as secondary", "Marketing" in seo["secondary"], seo)
+    check("unknown text has low confidence", dp.classify_domains("zzz qqq", domains)["confidence"] == "low")
+
+    # User-added domain
+    proj = tmp / "proj_domains"
+    (proj / ".loops-with-receipts" / "profile").mkdir(parents=True)
+    (proj / ".loops-with-receipts" / "profile" / "domains.local.json").write_text(
+        json.dumps({"domains": [{"id": "research", "name": "Research", "definition": "Reading sources.", "keywords": ["research", "sources"]}]}),
+        encoding="utf-8",
+    )
+    local = dp.load_domains(proj)
+    check("user-added domain is loaded", any(d["name"] == "Research" for d in local))
+    check("user-added domain classifies", dp.classify_domains("Do research and compare sources", local)["primary"] == "Research")
+    check("Other stays last with user domains", local[-1]["id"] == "other")
+
+
+def _dom_decision(i, domain, opts, rec, picked, day):
+    return {
+        "id": "dec-d-%03d" % i,
+        "date": "2026-%02d-%02d" % (10 + day // 28, day % 28 + 1),
+        "kind": "other",
+        "product_type": "general",
+        "options": opts,
+        "recommended": rec,
+        "picked": picked,
+        "confidence": "high",
+        "superseded_by": None,
+        "domain": domain,
+        "secondary_domains": [],
+    }
+
+
+def test_per_domain_prediction_and_scoring(tmp: Path):
+    train = []
+    i = 0
+    # Security: user always picks "Rotate keys" over recommended "Ignore"
+    for k in range(8):
+        i += 1
+        train.append(_dom_decision(i, "Security", ["Ignore", "Rotate keys"], "Ignore", "Rotate keys", i))
+    # Design: user always picks "Bold gradient" over recommended "Swiss minimal"
+    for k in range(8):
+        i += 1
+        train.append(_dom_decision(i, "Design", ["Swiss minimal", "Bold gradient"], "Swiss minimal", "Bold gradient", i))
+
+    sec = dp.predict_from_decisions(train, "other", "general", ["Ignore", "Rotate keys"], recommended="Ignore", domain="Security")
+    check("same-domain prediction uses Security evidence", sec["predicted_pick"] == "Rotate keys" and sec["evidence_scope"] == "same-domain" and sec["fallback"] is False, sec)
+    des = dp.predict_from_decisions(train, "other", "general", ["Swiss minimal", "Bold gradient"], recommended="Swiss minimal", domain="Design")
+    check("same-domain prediction uses Design evidence", des["predicted_pick"] == "Bold gradient" and des["fallback"] is False, des)
+    fb = dp.predict_from_decisions(train, "other", "general", ["A", "B"], recommended="A", domain="Caching")
+    check("domain with too little evidence falls back and says so", fb["fallback"] is True and fb["evidence_scope"].startswith("overall (fallback"), fb)
+    check("prediction stays labeled and never approves", sec["label"] == "Predicted from your past picks" and sec["never_auto_approve"] is True)
+
+    # Held-out scoring with per-domain report
+    data = []
+    i = 0
+    for k in range(100):
+        i += 1
+        data.append(_dom_decision(i, "Security", ["Ignore", "Rotate keys"], "Ignore", "Rotate keys" if k % 10 else "Ignore", i))
+    for k in range(100):
+        i += 1
+        data.append(_dom_decision(i, "Design", ["Swiss minimal", "Bold gradient"], "Swiss minimal", "Bold gradient" if k % 10 else "Swiss minimal", i))
+    for k in range(3):
+        i += 1
+        data.append(_dom_decision(i, "Caching", ["No cache", "Cache"], "No cache", "Cache", i))
+    res = dp.score_held_out(data, min_held_out=30)
+    check("overall held-out bar still reported", res["status"] in ("passed", "below_target") and res["held_out_count"] >= 30, res.get("status"))
+    bd = res.get("by_domain", {})
+    check("per-domain scores present", "Design" in bd, list(bd))
+    check("domain with few held-out picks says not enough evidence", bd.get("Caching", {}).get("status") == "not_enough_evidence", bd.get("Caching"))
+    scored = [v for v in bd.values() if v.get("status") == "scored"]
+    check("scored domains beat baseline", scored and all(v["gap_pp"] > 0 for v in scored), bd)
+
+
+def test_domains_on_built_profile(tmp: Path):
+    proj = tmp / "proj_dom_build"
+    proj.mkdir()
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    cdir = tmp / "claude_dom"
+    cdir.mkdir()
+    make_claude_fixture(cdir)
+    p = run_py("decision_profile.py", "build", "--yes", "--project", proj, "--claude-dir", cdir, "--no-receipts")
+    check("domain build exits 0", p.returncode == 0, p.stdout + p.stderr)
+    pdir = proj / ".loops-with-receipts" / "profile"
+    decs = [json.loads(l) for l in (pdir / "decisions.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    check("every decision has a domain", decs and all(d.get("domain") and isinstance(d.get("secondary_domains"), list) and d.get("domain_confidence") for d in decs))
+    style = [d for d in decs if "visual style" in d["question"].lower()]
+    check("visual style decision tagged Design", style and all(d["domain"] == "Design" for d in style), [d["domain"] for d in style])
+    name = [d for d in decs if "product name" in d["question"].lower()]
+    check("product name decision tagged Naming", name and name[0]["domain"] == "Naming", [d["domain"] for d in name])
+    md = (pdir / "decision-profile.md").read_text(encoding="utf-8")
+    check("profile summary grouped by domain", "## By domain" in md and "- **Design**" in md, md[:600])
+    pj = json.loads((pdir / "profile.json").read_text(encoding="utf-8"))
+    check("profile.json counts by domain", isinstance(pj.get("counts_by_domain"), dict) and sum(pj["counts_by_domain"].values()) == len(decs), pj.get("counts_by_domain"))
+
+
+def test_prompt_index(tmp: Path):
+    proj = tmp / "proj_prompts"
+    proj.mkdir()
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    cmds = proj / ".claude" / "commands"
+    cmds.mkdir(parents=True)
+    (cmds / "security-review.md").write_text("Review the code for security issues, leaked secrets and missing permissions.\n", encoding="utf-8")
+    (cmds / "design-polish.md").write_text("Polish the layout, font and color palette of this mock.\n", encoding="utf-8")
+    (proj / "AGENTS.md").write_text(
+        "# Agent instructions\n\n## Testing\n\nRun the unit tests and the UI test suite before merging.\n\n## Caching\n\nUse a cache with a TTL and clear invalidation rules.\n",
+        encoding="utf-8",
+    )
+    lib = tmp / "prompt_lib"
+    lib.mkdir()
+    (lib / "seo.md").write_text("Audit SEO keywords and the Search Console sitemap.\n", encoding="utf-8")
+    (lib / "contact.md").write_text("Email the report to owner@example.com and call 555-987-6543 about onboarding.\n", encoding="utf-8")
+    (lib / "family.md").write_text("Plan the pediatrician visit for my daughter.\n", encoding="utf-8")
+
+    cdir = tmp / "claude_prompts"
+    cdir.mkdir()
+    lines = [
+        {"type": "user", "timestamp": "2026-12-20T10:00:00Z", "message": {"content": "Speed up the startup latency of the app and measure performance."}},
+        {"type": "assistant", "timestamp": "2026-12-20T10:00:10Z", "message": {"content": "Working on it."}},
+        {"type": "user", "timestamp": "2026-12-20T10:01:00Z", "message": {"content": [{"type": "tool_result", "tool_use_id": "x", "content": "security security security output"}]}},
+        {"type": "user", "timestamp": "2026-12-20T10:02:00Z", "message": {"content": "Speed up the startup latency of the app and measure performance."}},
+    ]
+    (cdir / "s.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+
+    args = ["--project", proj, "--prompts-path", lib, "--claude-dir", cdir, "--no-receipts"]
+    p = run_py("decision_profile.py", "prompts", *args)
+    check("prompts without yes writes nothing", p.returncode == 2 and not (proj / ".loops-with-receipts" / "profile" / "prompts-index.jsonl").exists(), p.stdout)
+
+    p = run_py("decision_profile.py", "prompts", "--yes", *args)
+    check("prompts --yes exits 0", p.returncode == 0, p.stdout + p.stderr)
+    pdir = proj / ".loops-with-receipts" / "profile"
+    idx = [json.loads(l) for l in (pdir / "prompts-index.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    by_title = {e.get("title"): e for e in idx if e.get("title")}
+    check("saved command tagged Security", by_title.get("security-review", {}).get("domain") == "Security", by_title.get("security-review"))
+    check("saved command tagged Design", by_title.get("design-polish", {}).get("domain") == "Design", by_title.get("design-polish"))
+    check("library prompt tagged SEO", by_title.get("seo", {}).get("domain") == "SEO", by_title.get("seo"))
+    sections = {e.get("title"): e.get("domain") for e in idx if e["source"] == "instructions-section"}
+    check("AGENTS.md Testing section tagged Tests", sections.get("Testing") == "Tests", sections)
+    check("AGENTS.md Caching section tagged Caching", sections.get("Caching") == "Caching", sections)
+    sess = [e for e in idx if e["source"] == "session-claude-code"]
+    check("session user prompt indexed once and tagged Performance", len(sess) == 1 and sess[0]["domain"] == "Performance", sess)
+    check("tool results are not indexed as prompts", not any("output" in e["excerpt"] for e in idx))
+    all_text = (pdir / "prompts-index.jsonl").read_text(encoding="utf-8") + (pdir / "prompts-index.md").read_text(encoding="utf-8")
+    check("prompt index redacts email and phone", "owner@example.com" not in all_text and "555-987-6543" not in all_text and "[REDACTED_EMAIL]" in all_text)
+    check("prompt index drops personal topic", "pediatrician" not in all_text)
+    gi = subprocess.run(["git", "-C", str(proj), "check-ignore", "-q", ".loops-with-receipts/profile/prompts-index.jsonl"])
+    check("prompt index excluded from git", gi.returncode == 0)
+    p = run_py("decision_profile.py", "prompts-show", "--project", proj, "--domain", "Security")
+    check("prompts-show filters by domain", p.returncode == 0 and "security-review" in p.stdout and "design-polish" not in p.stdout, p.stdout)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp_str:
         tmp = Path(tmp_str)
@@ -618,6 +793,10 @@ def main():
         test_weekly_refresh_preview_then_write(tmp)
         test_held_out_scoring(tmp)
         test_integrate_and_revert_keeps_profile(tmp)
+        test_domain_classification(tmp)
+        test_per_domain_prediction_and_scoring(tmp)
+        test_domains_on_built_profile(tmp)
+        test_prompt_index(tmp)
     if failures:
         print(f"Tests failed: {len(failures)}")
         return 1

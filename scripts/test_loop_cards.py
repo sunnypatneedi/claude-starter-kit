@@ -20,7 +20,7 @@ LINT = ROOT / "scripts" / "lint_loop_cards.py"
 CARDS = ROOT / "loop-cards"
 EXAMPLES = Path(__file__).resolve().parent / "fixtures" / "receipts"
 
-GOOD = """# Sample
+BASE = """# Sample
 
 ## Target
 
@@ -42,6 +42,8 @@ A tester on a different model from the builder.
 
 Tell me only when a person is needed.
 """
+
+GOOD = BASE.replace("## Target", "## Domain\n\nPerformance\n\n## Target", 1)
 
 failures = []
 
@@ -86,6 +88,25 @@ def lint_tests(tmp):
         path = write(tmp, "broken.md", text)
         code, out = run_lint(path)
         check("lint fails: " + name, code == 1, out.strip())
+
+    good_domain = BASE.replace("## Target", "## Domain\n\nTests\nSecondary: Security\n\n## Target", 1)
+    code, out = run_lint(write(tmp, "good-domain.md", good_domain))
+    check("lint passes a card with a valid Domain and secondary domain", code == 0, out.strip())
+
+    domain_broken = {
+        "missing domain": BASE,
+        "empty domain": BASE.replace("## Target", "## Domain\n\nTBD\n\n## Target", 1),
+        "unknown domain": BASE.replace("## Target", "## Domain\n\nCopywriting\n\n## Target", 1),
+        "unknown secondary domain": BASE.replace("## Target", "## Domain\n\nDesign\nSecondary: Vibes\n\n## Target", 1),
+    }
+    for name, text in domain_broken.items():
+        code, out = run_lint(write(tmp, "broken-domain.md", text))
+        check("lint fails: " + name, code == 1, out.strip())
+
+    # Put an unknown domain back in a real card and confirm the lint fails.
+    real_g = (CARDS / "guardrails.md").read_text(encoding="utf-8")
+    code, out = run_lint(write(tmp, "mutated-guardrails.md", real_g.replace("\nTests\n", "\nKitchen\n", 1)))
+    check("lint fails a real card whose domain was changed to an unknown one", code == 1, out.strip())
 
     # Put the vague phrase back in a real card and confirm the lint fails.
     real = (CARDS / "10x-hunt.md").read_text(encoding="utf-8")
@@ -142,6 +163,10 @@ reject("reject live without confirmed_live", x => { delete x.live.confirmed_live
 reject("reject live checked_on that is not a date", x => { x.live.checked_on = "yesterday"; });
 reject("reject empty stop_reason", x => { x.stop_reason = ""; });
 reject("reject control without description", x => { delete x.control.description; });
+accept("accept 0.4.0 receipt with optional domain", x => { x.domain = { primary: "Security", secondary: ["Authentication"] }; });
+accept("accept 0.3.0 receipt with optional domain", x => { x.schema_version = "0.3.0"; x.domain = { primary: "Design" }; });
+reject("reject domain without primary", x => { x.domain = { secondary: ["Design"] }; });
+reject("reject domain with undeclared field", x => { x.domain = { primary: "Design", extra: 1 }; });
 accept("accept 0.4.0 receipt with optional prediction", x => {
   x.prediction = {
     decision_kind: "taste",
@@ -191,6 +216,10 @@ const baseFollowup = {
     matched_baseline: false
   }
 };
+const domainFollowup = clone(baseFollowup);
+domainFollowup.domain = { primary: "Release" };
+if (validateFollowup(domainFollowup)) console.log("PASS accept followup with optional domain");
+else { bad++; console.log("FAIL accept followup with optional domain: " + ajv.errorsText(validateFollowup.errors)); }
 if (validateFollowup(baseFollowup)) console.log("PASS accept 0.4.0 followup with prediction_outcome");
 else { bad++; console.log("FAIL accept 0.4.0 followup with prediction_outcome: " + ajv.errorsText(validateFollowup.errors)); }
 const badFollowup = clone(baseFollowup);

@@ -2,6 +2,11 @@
 
 Find code that can go, without changing any code.
 
+## Domain
+
+Product
+Secondary: Tests
+
 ## Target
 
 Read 100% of source and test files, with no sampling.
